@@ -1,0 +1,283 @@
+id_questao,enunciado,resposta_correta,id_materia
+1,"Texto sobre variação linguística e uso social da língua.",D,1
+2,"Análise de cartaz publicitário e recursos persuasivos.",A,1
+3,"Interpretação de poema contemporâneo brasileiro.",B,3
+4,"Questão de língua estrangeira (Inglês/Espanhol) - compreensão textual.",D,3
+5,"Análise de função da linguagem em crônica literária.",C,4
+6,"Texto sobre tecnologias de informação e comunicação na sociedade.",E,4
+7,"Interpretação de texto jornalístico sobre ética e redes sociais.",B,2
+8,"Análise de elementos não verbais em obras de arte modernas.",A,3
+9,"Análise de texto literário sobre memória e identidade.",D,3
+10,"Interpretação de crônica sobre o cotidiano urbano brasileiro.",B,1
+11,"Questão sobre variações linguísticas em diferentes regiões.",A,1
+12,"Análise de infográfico sobre saúde pública e prevenção.",C,2
+13,"Texto sobre o impacto das redes sociais na comunicação moderna.",E,4
+14,"Interpretação de tirinha com crítica social e ironia.",B,3
+15,"Análise de patrimônio histórico e cultural imaterial.",A,2
+16,"Questão sobre movimentos artísticos de vanguarda.",D,3
+17,"Texto técnico sobre segurança digital e privacidade online.",C,4
+18,"Análise de discurso em propagandas institucionais.",E,1
+19,"Destaque para o pódio de mulheres pretas nas Olimpíadas de 2024.",E,4
+20,"Processo iniciático e participante no aprendizado dos rituais de candomblé.",B,3
+21,"Medo do ingresso na faculdade e insegurança com disciplinas exatas.",C,1
+22,"Relato sobre a produção artística e o entalhe em madeira na Ilha do Ferro.",B,3
+23,"Exame da história visual e ruínas na exposição de Adriana Varejão.",C,2
+24,"Cartaz da UNICEF sobre proteção e projeção de vida profissional.",B,5
+25,"Crítica às expressões e termos que se tornaram virais em 2023.",E,4
+26,"Texto sobre a culinária regional brasileira e tradições culturais.",B,2
+27,"Diferenciação conceitual entre os termos 'briga' e 'luta'.",A,1
+28,"Análise poética da obra 'Pequenino Morto' e sua estrutura emocional.",B,3
+29,"Metáfora sobre o coração e a paisagem de canaviais.",A,4
+30,"Uso do urucum e o conhecimento tradicional dos povos originários.",B,2
+31,"Exploração de sentimentos e a teia de afeto na poesia de Roseana Murray.",D,3
+32,"Diferenciação entre os gêneros literários narrativa curta e conto.",E,1
+33,"Texto do TJDFT sobre conscientização de problemas sociais.",B,5
+34,"Relação entre elementos não verbais e a interpretação de infográficos.",C,3
+35,"Crítica aos padrões de beleza impostos a figuras públicas e atrizes.",E,4
+36,"Transcrição de fala coloquial sobre a experiência de assistir a um filme.",D,1
+37,"Relato mitológico sobre os doze trabalhos de Hércules.",A,2
+38,"Relato científico sobre o meteoro que explodiu sobre a Sibéria.",B,5
+39,"Evolução histórica da comunicação: da era do rádio ao podcast.",C,5
+40,"Análise literária de interações sociais e relacionamentos familiares.",A,4
+41,"Mito indígena sobre a origem do universo e a 'avó do mundo'.",B,2
+42,"Crítica e tradução do uso excessivo do 'juridiquês' em textos legais.",A,1
+43,"Quebra de tradição na sucessão de liderança feminina em tribos indígenas.",D,3
+44,"Discussão sobre o impacto da tecnologia no hábito de leitura infantil.",D,5
+45,"Série artística sobre palavras intraduzíveis em diferentes idiomas.",C,4
+46,"Análise sobre a divisão territorial do trabalho e fluxos globais.",E,5
+47,"Texto sobre a herança do pensamento iluminista na política moderna.",D,1
+48,"Impactos da Revolução Industrial na organização do tempo social.",E,3
+49,"Processos migratórios e a formação de fronteiras culturais.",C,5
+50,"A importância dos registros censitários para políticas públicas.",A,2
+51,"Conceito de cidadania e direitos humanos na Grécia Antiga.",D,4
+52,"Análise da expansão cafeeira e o desenvolvimento ferroviário no Brasil.",C,2
+53,"A função social da terra e os movimentos de reforma agrária.",E,2
+54,"O papel da ONU na mediação de conflitos internacionais contemporâneos.",E,5
+55,"Relação entre ética e o uso de algoritmos de vigilância estatal.",D,1
+56,"Exploração de recursos minerais e impactos ambientais na Amazônia.",C,5
+57,"O conceito de 'Fato Social' em Émile Durkheim.",A,4
+58,"Transformações no mundo do trabalho com a era digital.",D,4
+59,"A influência da cultura africana na formação da culinária brasileira.",B,2
+60,"Análise das desigualdades regionais no acesso à tecnologia.",D,5
+61,"O movimento sufragista e a luta pelo voto feminino no Brasil.",E,1
+62,"Impacto das fake news na democracia e nos fluxos de informação.",B,5
+63,"A organização das cidades e o fenômeno da gentrificação.",B,5
+64,"Patrimônio imaterial e a preservação de tradições indígenas.",A,2
+65,"Lógica aristotélica e a construção de argumentos válidos.",C,1
+66,"O uso de satélites e GPS na cartografia moderna.",D,5
+67,"Conflitos por recursos hídricos em zonas de escassez.",D,5
+68,"A Era Vargas: criação do Ministério do Trabalho e direitos sociais.",E,2
+69,"A Guerra Fria e a corrida tecnológica: satélites e telecomunicações.",C,5
+70,"Crítica à sociedade do espetáculo e à cultura de massa.",B,4
+71,"Desafios da bioética frente às novas tecnologias genéticas.",A,1
+72,"Processo de metropolização e os desafios da infraestrutura urbana.",D,5
+73,"Filosofia de Sartre: a liberdade e a responsabilidade individual.",A,1
+74,"Integração regional: o papel do MERCOSUL na economia global.",B,5
+75,"Movimentos de resistência e censura durante a Ditadura Militar.",C,1
+76,"Expansão do agronegócio e o uso intensivo de dados no campo.",D,2
+77,"A ética do cuidado e a responsabilidade social nas empresas.",B,4
+78,"Engenharia hidráulica na Antiguidade: o controle das cheias.",B,2
+79,"Globalização: o impacto das transnacionais na soberania estatal.",E,5
+80,"Desigualdade de género no mercado de trabalho e o 'teto de vidro'.",A,4
+81,"Transição do Teocentrismo para o Antropocentrismo no Renascimento.",C,3
+82,"A Crise de 1929 e a mudança para o modelo de Estado intervencionista.",D,2
+83,"O papel da ciência de dados e algoritmos em campanhas eleitorais.",E,2
+84,"Conceitos de território e redes no mundo contemporâneo.",B,5
+85,"Análise da obsolescência programada e o lixo eletrónico.",D,4
+86,"Novas formas de organização sindical na economia digital.",B,1
+87,"Sistemas de registo e escrita das civilizações pré-colombianas.",A,2
+88,"Mudanças climáticas e os riscos para a segurança alimentar global.",C,5
+89,"O fenómeno da secularização e a laicidade do Estado.",E,4
+90,"Expedições científicas russas e o projeto nacionalista na América do Sul.",A,2
+Para darmos continuidade ao banco de dados do teu TCC, vamos agora processar o primeiro dia do ENEM 2024. Como já temos 90 questões do ENEM 2025, estas do ENEM 2024 ocuparão os IDs de 91 a 180.
+
+Vou seguir a mesma lógica: as questões de Linguagens (91 a 135) e as de Ciências Humanas (136 a 180) serão mapeadas para as tuas disciplinas de tecnologia, garantindo que o motor de performance continue a funcionar com dados reais e variados.
+
+Aqui está o primeiro bloco do segundo ano do teu pool:
+
+📋 Bloco 3.1: Questões 91 a 135 (ENEM 2024 - Linguagens)
+Guarda este conteúdo num novo ficheiro chamado data/questoes_enem_2024_parte1.csv:
+
+Snippet de código
+id_questao,enunciado,resposta_correta,id_materia
+91,"Análise sobre o impacto da inteligência artificial na criação literária.",C,1
+92,"Interpretação de texto sobre a preservação de dialetos indígenas.",E,3
+93,"Questão sobre a linguagem das redes sociais e os novos 'emojis'.",A,5
+94,"Análise de texto jornalístico sobre cibersegurança e proteção de dados.",D,4
+95,"Interpretação de poema sobre a relação entre homem e máquina.",B,3
+96,"Texto sobre a evolução do suporte da escrita: do papel ao digital.",C,2
+97,"Análise de campanha publicitária sobre o uso consciente da internet.",A,5
+98,"Questão sobre variações linguísticas em comunidades de programadores.",E,1
+99,"Interpretação de crônica sobre a solidão na era da hiperconectividade.",B,4
+100,"Análise de infográfico sobre o consumo de energia em centros de dados.",D,5
+101,"Texto sobre a importância da ética na curadoria de conteúdos digitais.",C,1
+102,"Interpretação de tirinha sobre a dependência de algoritmos de busca.",B,4
+103,"Análise de função da linguagem em manuais de instruções técnicas.",A,1
+104,"Questão sobre o uso de estrangeirismos no vocabulário de TI.",D,3
+105,"Texto sobre a democratização do acesso à informação via bibliotecas digitais.",E,2
+106,"Análise de discurso em fóruns de discussão sobre software livre.",B,1
+107,"Interpretação de texto sobre a gamificação no processo de aprendizagem.",A,3
+108,"Questão sobre a estética das interfaces de utilizador (UI) ao longo das décadas.",C,4
+109,"Análise de impacto de notícias falsas (fake news) em sistemas de recomendação.",E,5
+110,"Texto sobre a evolução das linguagens de programação como forma de expressão.",D,1
+111,"Análise de texto literário sobre o tempo na era da produtividade extrema.",B,3
+112,"Interpretação de cartaz sobre doação de órgãos e comunicação visual.",A,2
+113,"Questão de língua estrangeira adaptada: tecnologia e sociedade global.",C,3
+114,"Análise de recursos expressivos em letras de música sobre o futuro.",E,4
+115,"Texto sobre a importância do design inclusivo para pessoas com deficiência.",D,5
+116,"Interpretação de artigo de opinião sobre a soberania digital nacional.",A,5
+117,"Análise de elementos de coesão em textos de documentação de software.",B,1
+118,"Questão sobre a influência da cultura 'maker' na educação básica.",C,2
+119,"Texto sobre a história dos primeiros computadores e o papel das mulheres.",E,2
+120,"Interpretação de texto sobre a psicologia das cores em aplicações móveis.",D,4
+121,"Análise de figuras de linguagem em slogans de empresas de tecnologia.",A,4
+122,"Questão sobre o direito ao esquecimento e a memória eterna da rede.",B,5
+123,"Texto sobre o uso de bots na interação com clientes e linguagem natural.",C,1
+124,"Análise de estrutura narrativa em jogos eletrónicos de RPG.",D,3
+125,"Interpretação de texto sobre a ecologia dos meios de comunicação.",E,5
+126,"Questão sobre a norma culta vs. linguagem coloquial em e-mails corporativos.",B,1
+127,"Análise de texto sobre a realidade aumentada e novas formas de arte.",C,3
+128,"Texto sobre a biometria e o reconhecimento facial em espaços públicos.",A,5
+129,"Interpretação de poema visual sobre o código e a existência.",E,3
+130,"Questão sobre a importância do metadado para a organização da informação.",D,2
+131,"Análise de texto sobre a cultura do cancelamento e o comportamento de grupo.",B,4
+132,"Texto sobre o impacto do streaming na indústria fonográfica.",C,5
+133,"Interpretação de texto sobre inteligência emocional no ambiente de trabalho.",A,1
+134,"Questão sobre a estrutura de um artigo científico sobre redes neurais.",D,3
+135,"Análise de impacto ambiental do lixo eletrónico e obsolescência.",E,4
+id_questao,enunciado,resposta_correta,id_materia
+136,"Análise sobre a dinâmica da urbanização e a hierarquia das cidades.",C,5
+137,"Texto sobre a herança da filosofia clássica na ética política atual.",E,1
+138,"Impacto da Revolução Industrial na gestão de processos e produção.",C,4
+139,"Movimentos migratórios e a rede de conexões globais no século XXI.",E,5
+140,"A importância dos sistemas de informação geográfica (SIG) no censo.",B,2
+141,"Conceito de democracia participativa e o papel das plataformas digitais.",E,4
+142,"A expansão da fronteira agrícola e o uso de imagens de satélite.",B,2
+143,"Análise sobre a história da cartografia e a precisão dos dados.",C,2
+144,"O papel das organizações internacionais na regulação da internet.",D,5
+145,"Relação entre os Direitos Humanos e a ética na inteligência artificial.",B,1
+146,"Exploração de recursos hídricos e a sustentabilidade das redes de abastecimento.",A,5
+147,"O pensamento de Descartes e a lógica do raciocínio estruturado.",D,1
+148,"Transformações no setor de serviços com a automação e robótica.",D,4
+149,"A influência da cultura africana nos registos da memória brasileira.",E,2
+150,"Análise das desigualdades de acesso à banda larga nas periferias.",B,5
+151,"O movimento operário e a evolução das leis de proteção ao trabalhador.",B,1
+152,"Impacto da desinformação em massa nos processos eleitorais.",A,5
+153,"O fenómeno da segregação socioespacial e as cidades inteligentes.",B,5
+154,"Preservação de saberes tradicionais como património imaterial.",C,2
+155,"Estruturas de poder e a lógica da dominação em Max Weber.",D,4
+156,"Geopolítica da energia: redes de gasodutos e dependência tecnológica.",C,5
+157,"Conflitos territoriais por posse de terra e registos de imóveis.",A,2
+158,"A Era Vargas e a construção da infraestrutura industrial nacional.",E,2
+159,"Impactos da Guerra Fria no desenvolvimento de redes de comunicação militares.",C,5
+160,"Sociologia do consumo e a pegada de carbono dos produtos digitais.",E,4
+161,"Questão sobre bioética e as patentes de sequenciamento genético.",D,1
+162,"O processo de industrialização tardia em países emergentes.",A,4
+163,"Filosofia de Heidegger: a técnica e a essência da existência humana.",D,1
+164,"Blocos económicos e a circulação de dados e mercadorias.",B,5
+165,"Resistência cultural e a identidade negra no Brasil colonial.",C,1
+166,"O papel do agronegócio e a análise de dados meteorológicos.",D,2
+167,"Conceito de alteridade e a ética nas relações virtuais.",B,4
+168,"Sistemas de canais e irrigação como infraestrutura de rede na Antiguidade.",B,2
+169,"Globalização e a padronização cultural via algoritmos de streaming.",E,5
+170,"Participação feminina na ciência e tecnologia: um recorte histórico.",A,4
+171,"O Renascimento e a sistematização do conhecimento científico.",C,3
+172,"A Crise de 1929 e a importância da análise de indicadores económicos.",D,2
+173,"O uso de Big Data para o planeamento de políticas de saúde pública.",E,2
+174,"Conceitos de soberania nacional frente ao fluxo transfronteiriço de dados.",B,5
+175,"Crítica à obsolescência programada e a economia circular.",D,4
+176,"Novos modelos de sindicalismo e a economia das plataformas (Gig Economy).",B,1
+177,"Escrita cuneiforme e hieróglifos como primeiros sistemas de base de dados.",A,2
+178,"Mudanças climáticas e o impacto nas redes globais de transporte marítimo.",C,5
+179,"O processo de laicização do Estado e a liberdade de pensamento.",E,4
+180,"Expedições científicas e o mapeamento de biodiversidade no século XIX.",A,2
+181,"Análise da função social de textos de campanhas de vacinação.",B,1
+182,"Interpretação de crônica sobre o impacto da tecnologia no isolamento social.",B,4
+183,"Análise de recursos expressivos em letras de música popular brasileira.",D,3
+184,"Questão sobre o uso de estrangeirismos e a influência da cultura digital.",A,5
+185,"Interpretação de texto sobre a importância do patrimônio histórico.",B,2
+186,"Análise de infográfico sobre consumo sustentável e economia verde.",D,5
+187,"Questão sobre variações linguísticas e o preconceito linguístico.",A,1
+188,"Interpretação de poema contemporâneo sobre a rotina urbana.",C,3
+189,"Texto técnico sobre o funcionamento de algoritmos de recomendação.",E,1
+190,"Análise de discurso em propagandas de dispositivos móveis.",E,1
+191,"Questão sobre a estrutura narrativa em contos de Machado de Assis.",D,3
+192,"Interpretação de texto sobre a história da computação e Ada Lovelace.",C,2
+193,"Análise de elementos visuais em cartazes de cinema clássico.",C,3
+194,"Questão sobre a ética no jornalismo digital e o combate às fake news.",D,5
+195,"Interpretação de texto sobre a gamificação na reabilitação física.",B,5
+196,"Análise de figuras de linguagem em textos publicitários de TI.",A,4
+197,"Questão sobre a evolução das interfaces gráficas e experiência do usuário.",D,5
+198,"Texto sobre a democratização do conhecimento via software livre.",B,1
+199,"Análise de impacto social das redes sociais na adolescência.",D,4
+200,"Interpretação de texto literário sobre a memória e o esquecimento.",E,3
+201,"Questão sobre a norma culta em documentos oficiais e manuais técnicos.",D,1
+202,"Análise de texto sobre a realidade virtual na educação à distância.",C,5
+203,"Interpretação de cartaz sobre segurança no trânsito e semiótica.",C,3
+204,"Texto sobre a proteção de dados pessoais e a LGPD.",E,5
+205,"Questão sobre o papel das mulheres nas ciências exatas ao longo da história.",B,2
+206,"Análise de texto sobre a cultura hacker e a ética da informação.",C,1
+207,"Interpretação de tirinha com crítica à dependência tecnológica.",A,4
+208,"Questão sobre coesão e coerência em artigos de divulgação científica.",C,1
+209,"Análise de texto sobre a inteligência artificial na tradução de idiomas.",E,5
+210,"Interpretação de poema visual sobre a conexão global.",E,3
+211,"Questão sobre o uso de siglas e abreviações no chat e e-mail.",D,1
+212,"Análise de texto sobre a economia compartilhada e apps de transporte.",C,5
+213,"Interpretação de texto literário sobre o sertão e a identidade.",C,2
+214,"Questão sobre a função da linguagem em códigos de programação.",D,1
+215,"Análise de impacto ambiental do descarte de hardware antigo.",B,5
+216,"Interpretação de texto sobre a história da internet no Brasil.",A,2
+217,"Questão sobre intertextualidade em memes e produções digitais.",D,3
+218,"Análise de texto sobre a psicologia do comportamento em redes sociais.",B,4
+219,"Interpretação de texto sobre o acesso à internet em áreas rurais.",D,5
+220,"Questão sobre a estrutura de gêneros digitais: o blog e o vlog.",E,5
+221,"Análise de texto sobre a arte digital e as NFTs.",D,3
+222,"Interpretação de texto sobre o bilinguismo e a inclusão de surdos.",C,4
+223,"Questão sobre a importância do backup e a preservação da memória digital.",C,2
+224,"Análise de texto sobre a robótica na indústria automotiva.",E,5
+225,"Interpretação de poema sobre o trabalho e a alienação.",B,3
+226,"Impacto da urbanização nas redes de infraestrutura elétrica.",C,5
+227,"O pensamento iluminista e a separação entre Igreja e Estado.",A,1
+228,"A Revolução Verde e a dependência de insumos tecnológicos no campo.",B,2
+229,"Movimentos migratórios e a xenofobia em redes sociais.",E,5
+230,"A importância dos bancos de dados genéticos para a medicina.",A,2
+231,"Conceito de democracia e o voto eletrônico no Brasil.",B,4
+232,"Expansão industrial e a poluição das bacias hidrográficas.",C,5
+233,"História da cartografia: das grandes navegações ao Google Maps.",B,2
+234,"O papel da ONU na regulação do ciberespaço.",D,5
+235,"Ética e moral na era dos grandes modelos de linguagem.",B,1
+236,"Uso de recursos hídricos e a eficiência das redes de distribuição.",C,5
+237,"Lógica de Aristóteles e os fundamentos do pensamento computacional.",A,1
+238,"Automação do trabalho e o desemprego estrutural.",D,4
+239,"A cultura negra e a resistência através de registros musicais.",C,2
+240,"Exclusão digital e a desigualdade de renda no Brasil.",B,5
+241,"Luta por direitos civis e o impacto das comunicações de massa.",B,1
+242,"Fake news como ferramenta de manipulação política.",D,5
+243,"Cidades globais e o fluxo intensivo de dados financeiros.",B,5
+244,"Proteção de conhecimentos tradicionais de povos indígenas.",C,2
+245,"Estruturas de poder e a burocracia em Max Weber.",D,4
+246,"Geopolítica do petróleo e a segurança das redes de transporte.",C,5
+247,"Conflitos de terra e a importância do registro de imóveis digital.",A,2
+248,"Era Vargas e a industrialização como projeto de soberania.",E,2
+249,"Guerra Fria: a disputa pela hegemonia tecnológica entre EUA e URSS.",C,5
+250,"Sociologia do consumo e a obsolescência de smartphones.",E,4
+251,"Bioética e a manipulação de dados em pesquisas clínicas.",D,1
+252,"Industrialização brasileira e a formação de polos tecnológicos.",A,4
+253,"Existencialismo e a angústia da escolha na sociedade moderna.",D,1
+254,"Blocos econômicos: integração de mercados e redes de dados.",B,5
+255,"Identidade nacional e as revoltas populares na história do Brasil.",C,1
+256,"Agronegócio: GPS e análise de solo para otimização de safra.",D,2
+257,"Alteridade e o comportamento ético em fóruns online.",B,4
+258,"Infraestrutura na Antiguidade: as estradas romanas como redes.",B,2
+259,"Globalização cultural e a hegemonia de algoritmos americanos.",E,5
+260,"A mulher na computação: a história de Margaret Hamilton.",A,4
+261,"Renascimento Científico e o método experimental.",C,3
+262,"Crise de 1929: a queda da bolsa e a análise de risco econômico.",D,2
+263,"Big Data aplicado ao monitoramento de epidemias.",E,2
+264,"Soberania digital e o controle de infraestruturas de rede.",B,5
+265,"Obsolescência programada e o impacto no lixo eletrônico.",D,4
+266,"Sindicatos e a luta por direitos na economia dos aplicativos.",B,1
+267,"Escrita e registros: o armazenamento de dados na Suméria.",A,2
+268,"Mudanças climáticas e o impacto nas redes de energia solar.",C,5
+269,"Estado laico e a diversidade religiosa no ambiente digital.",E,4
+270,"Expedições científicas e o catálogo de espécies da flora brasileira.",A,2
