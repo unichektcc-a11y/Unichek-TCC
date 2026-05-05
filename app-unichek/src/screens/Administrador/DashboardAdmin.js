@@ -55,6 +55,17 @@ export default function DashboardAdmin({ nome, onVoltar, onNavigate }) {
           <Text style={styles.cardSub}>Grades e Disciplinas</Text>
         </TouchableOpacity>
 
+        <TouchableOpacity 
+          style={styles.card} 
+          onPress={() => onNavigate('GERENCIAR_SOLICITACOES')}
+        >
+          <View style={[styles.iconBox, { backgroundColor: '#ffd000' }]}>
+            <MaterialCommunityIcons name="clipboard-text-clock" size={32} color="#FFF" />
+          </View>
+          <Text style={styles.cardText}>Solicitações Pendentes</Text>
+          <Text style={styles.cardSub}>Aprovar acessos e senhas</Text>
+        </TouchableOpacity>
+
       </ScrollView>
     </View>
   );

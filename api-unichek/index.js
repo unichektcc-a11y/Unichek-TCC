@@ -7,11 +7,14 @@ app.use(express.json());
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE'], allowedHeaders: ['Content-Type'] }));
 
 const dbConfig = {
-    user: 'sa', 
-    password: 'Allan@2612', 
-    server: 'localhost', 
-    database: 'Unichek', 
-    options: { encrypt: true, trustServerCertificate: true }
+    user: 'Allan22612_SQLLogin_1', 
+    password: 'vezwlsvhvv', // Clique em "COPY TO CLIPBOARD" lá no site do Somee e cole a senha aqui
+    server: 'unichekdb.mssql.somee.com', 
+    database: 'unichekdb', 
+    options: { 
+        encrypt: false, // O Somee gratuito geralmente prefere false aqui
+        trustServerCertificate: true 
+    }
 };
 
 // ==========================================
@@ -189,12 +192,16 @@ app.get('/admin/usuarios', async (req, res) => {
 
 app.post('/admin/cadastrar', async (req, res) => {
     const { nome, ra, email, senha, tipo, id_turma, turmas_professor } = req.body;
+
     try {
         let pool = await sql.connect(dbConfig);
         let transaction = new sql.Transaction(pool);
         await transaction.begin();
+
         try {
             const request = new sql.Request(transaction);
+
+            // 1. Insere o usuário oficial
             let result = await request
                 .input('nome', sql.VarChar, nome)
                 .input('ra', sql.VarChar, ra)
@@ -205,15 +212,33 @@ app.post('/admin/cadastrar', async (req, res) => {
                 .query("INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma)");
             
             const userId = result.recordset[0].id;
+
+            // 2. DELETA A SOLICITAÇÃO (Para sumir da lista amarela)
+            await new sql.Request(transaction)
+                .input('ra_solicita', sql.VarChar, ra)
+                .query("DELETE FROM SolicitacoesAcesso WHERE ra = @ra_solicita");
+
+            // 3. Vínculo de professores (opcional)
             if (tipo === 'professor' && Array.isArray(turmas_professor)) {
                 for (let tId of turmas_professor) {
-                    await new sql.Request(transaction).input('u', sql.Int, userId).input('t', sql.Int, tId).query("INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@u, @t)");
+                    await new sql.Request(transaction)
+                        .input('u', sql.Int, userId)
+                        .input('t', sql.Int, tId)
+                        .query("INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@u, @t)");
                 }
             }
+
             await transaction.commit();
             res.json({ success: true });
-        } catch (e) { await transaction.rollback(); throw e; }
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
+    } catch (err) {
+        console.error("Erro no cadastro:", err);
+        res.status(500).json({ success: false, message: err.message });
+    }
 });
 
 app.put('/admin/usuarios/:id', async (req, res) => {
@@ -275,7 +300,6 @@ app.post('/login', async (req, res) => {
         else res.json({ success: false, message: "RA ou Senha incorretos!" });
     } catch (err) { res.status(500).json({ success: false }); }
 });
-
 // ==========================================
 //           ROTAS DE MATÉRIAS (V2)
 // ==========================================
@@ -414,15 +438,21 @@ app.delete('/admin/materias/:id', async (req, res) => {
 app.post('/solicitar-acesso', async (req, res) => {
     const { nome, ra, email, tipo } = req.body;
     try {
-        let pool = await sql.connect(dbConfig);
+        let pool = await sql.connect(dbConfig); // Conecta primeiro!
         await pool.request()
             .input('nome', sql.VarChar, nome)
             .input('ra', sql.VarChar, ra)
             .input('email', sql.VarChar, email)
             .input('tipo', sql.VarChar, tipo)
-            .query("INSERT INTO SolicitacoesAcesso (nome, ra_solicitado, email, tipo) VALUES (@nome, @ra, @email, @tipo)");
-        res.json({ success: true });
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+            .query(`
+                INSERT INTO SolicitacoesAcesso (nome, ra, email, tipo, status)
+                VALUES (@nome, @ra, @email, @tipo, 'Pendente')
+            `);
+        res.status(201).json({ success: true });
+    } catch (error) {
+        console.error("Erro ao solicitar:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
 });
 
 app.post('/solicitar-senha', async (req, res) => {
@@ -443,15 +473,25 @@ app.post('/solicitar-senha', async (req, res) => {
 app.get('/admin/pendencias', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
-        const acessos = await pool.request().query("SELECT * FROM SolicitacoesAcesso WHERE status = 'pendente'");
+        // Buscamos ignorando maiúsculas/minúsculas no status
+        const acessos = await pool.request().query("SELECT * FROM SolicitacoesAcesso WHERE status = 'Pendente' OR status = 'pendente'");
+        
         const senhas = await pool.request().query(`
             SELECT s.id, s.ra_usuario, u.nome, s.data_pedido 
             FROM SolicitacoesSenha s 
             JOIN Usuarios u ON s.ra_usuario = u.ra 
-            WHERE s.status = 'pendente'
+            WHERE s.status = 'Pendente' OR s.status = 'pendente'
         `);
-        res.json({ success: true, novosAcessos: acessos.recordset, resetsSenha: senhas.recordset });
-    } catch (err) { res.status(500).json({ success: false }); }
+
+        res.json({ 
+            success: true, 
+            novosAcessos: acessos.recordset || [], 
+            resetsSenha: senhas.recordset || [] 
+        });
+    } catch (err) {
+        console.error("Erro ao buscar pendências:", err);
+        res.status(500).json({ success: false, message: "Erro interno no servidor" });
+    }
 });
 
 app.post('/admin/aprovar-acesso', async (req, res) => {

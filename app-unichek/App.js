@@ -10,15 +10,17 @@ import LoginAluno from './src/screens/Home/LoginAluno';
 import SolicitarAcesso from './src/screens/Home/SolicitarAcesso';
 import EsqueciSenha from './src/screens/Home/EsqueciSenha';
 
-// 2. Importações da pasta ADMINISTRADOR e LOGIN
+// 2. Importações da pasta ADMINISTRADOR
 import GerenciarUsuarios from './src/screens/Administrador/GerenciarUsuarios';
 import GerenciarMaterias from './src/screens/Administrador/GerenciarMaterias';
 import GerenciarTurmas from './src/screens/Administrador/GerenciarTurmas';
 import DashboardAdmin from './src/screens/Administrador/DashboardAdmin';
+import GerenciarSolicitacoes from './src/screens/Administrador/GerenciarSolicitacoes';
 
 export default function App() {
   const [telaAtual, setTelaAtual] = useState('HOME');
   const [usuarioLogado, setUsuarioLogado] = useState('');
+  const [dadosSolicitacao, setDadosSolicitacao] = useState(null);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -26,12 +28,11 @@ export default function App() {
       
       <View style={{ flex: 1 }}>
         
-        {/* TELA INICIAL */}
+        {/* --- FLUXO DE TELAS INICIAIS --- */}
         {telaAtual === 'HOME' && (
           <HomeScreen onNavigate={(tela) => setTelaAtual(tela)} />
         )}
 
-        {/* LOGINS - Note que agora passamos onSolicitarAcesso em todos */}
         {telaAtual === 'LOGIN_ADMIN' && (
           <LoginAdmin 
             onBack={() => setTelaAtual('HOME')} 
@@ -51,7 +52,7 @@ export default function App() {
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
             onLoginSucesso={(user) => {
               setUsuarioLogado(user.nome);
-              setTelaAtual('HOME'); // Ajuste conforme sua rota de prof
+              setTelaAtual('HOME'); 
             }}
           />
         )}
@@ -63,22 +64,21 @@ export default function App() {
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
             onLoginSucesso={(user) => {
               setUsuarioLogado(user.nome);
-              setTelaAtual('HOME'); // Ajuste conforme sua rota de aluno
+              setTelaAtual('HOME'); 
             }}
           />
         )}
 
-        {/* TELA DE SOLICITAR ACESSO */}
+        {/* --- TELAS DE SUPORTE --- */}
         {telaAtual === 'SOLICITAR_ACESSO' && (
           <SolicitarAcesso onBack={() => setTelaAtual('HOME')} />
         )}
 
-        {/* TELA DE RECUPERAR SENHA */}
         {telaAtual === 'ESQUECI_SENHA' && (
           <EsqueciSenha onBack={() => setTelaAtual('HOME')} />
         )}
 
-        {/* DASHBOARD DO ADMIN */}
+        {/* --- FLUXO ADMINISTRATIVO --- */}
         {telaAtual === 'DASHBOARD_ADM' && (
           <DashboardAdmin 
             nome={usuarioLogado} 
@@ -90,11 +90,29 @@ export default function App() {
           />
         )}
 
-        {/* TELAS DE GERENCIAMENTO */}
-        {telaAtual === 'GERENCIAR_USER' && (
-          <GerenciarUsuarios onBack={() => setTelaAtual('DASHBOARD_ADM')} />
+        {/* AUDITORIA: Lista de solicitações pendentes */}
+        {telaAtual === 'GERENCIAR_SOLICITACOES' && (
+          <GerenciarSolicitacoes 
+            onBack={() => setTelaAtual('DASHBOARD_ADM')} 
+            onAprovarComDados={(dados) => {
+              setDadosSolicitacao(dados); 
+              setTelaAtual('GERENCIAR_USER'); 
+            }}
+          />
         )}
 
+        {/* GESTÃO: Cadastro final de usuários (com preenchimento automático) */}
+        {telaAtual === 'GERENCIAR_USER' && (
+          <GerenciarUsuarios 
+            onBack={() => {
+              setTelaAtual('DASHBOARD_ADM');
+              setDadosSolicitacao(null);
+            }} 
+            dadosPrePreenchidos={dadosSolicitacao} 
+          />
+        )}
+
+        {/* OUTROS GERENCIAMENTOS */}
         {telaAtual === 'GERENCIAR_TURMAS' && (
           <GerenciarTurmas onBack={() => setTelaAtual('DASHBOARD_ADM')} />
         )}

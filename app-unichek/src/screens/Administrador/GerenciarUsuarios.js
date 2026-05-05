@@ -4,7 +4,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import { Picker } from '@react-native-picker/picker';
 
-export default function GerenciarUsuarios({ onBack }) {
+export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
   const [loading, setLoading] = useState(false);
   const [usuarios, setUsuarios] = useState([]);
   const [turmas, setTurmas] = useState([]);
@@ -21,7 +21,20 @@ export default function GerenciarUsuarios({ onBack }) {
   // Estado para controle de Edição
   const [editandoId, setEditandoId] = useState(null);
 
-  useEffect(() => { carregarDados(); }, []);
+  useEffect(() => {
+    // 1. Carrega a lista de usuários e turmas do banco
+    carregarDados();
+
+    // 2. Se vier dados da auditoria (card amarelo), preenche os inputs
+    if (dadosPrePreenchidos) {
+      setNome(dadosPrePreenchidos.nome || dadosPrePreenchidos.Nome || '');
+      setRa(dadosPrePreenchidos.ra || dadosPrePreenchidos.RA || '');
+      setEmail(dadosPrePreenchidos.email || dadosPrePreenchidos.Email || '');
+      setTipo(dadosPrePreenchidos.tipo || dadosPrePreenchidos.Tipo_Perfil || 'aluno');
+      
+      console.log("Dados injetados com sucesso:", dadosPrePreenchidos);
+    }
+  }, [dadosPrePreenchidos]);
 
   const carregarDados = async () => {
     setLoading(true);
