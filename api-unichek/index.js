@@ -2,6 +2,7 @@ const express = require('express');
 const sql = require('mssql');
 const cors = require('cors');
 
+
 const app = express();
 app.use(express.json());
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE'], allowedHeaders: ['Content-Type'] }));
@@ -243,33 +244,64 @@ app.post('/admin/cadastrar', async (req, res) => {
 
 app.put('/admin/usuarios/:id', async (req, res) => {
     const { id } = req.params;
-    const { nome, ra, email, tipo, id_turma, turmas_professor } = req.body;
+    const { nome, ra, email, tipo, id_turma, senha, turmas_professor } = req.body;
+    
     try {
-        let pool = await sql.connect(dbConfig);
+        // ESSA LINHA RESOLVE O ERRO: Ela define o pool conectando ao banco
+        let pool = await sql.connect(dbConfig); 
+        
         let transaction = new sql.Transaction(pool);
         await transaction.begin();
+        
         try {
-            await new sql.Request(transaction)
+            const request = new sql.Request(transaction);
+            
+            // Query dinâmica para a senha: Se vir senha, atualiza. Se não vir, mantém a atual.
+            await request
                 .input('id', sql.Int, id)
                 .input('nome', sql.VarChar, nome)
                 .input('ra', sql.VarChar, ra)
                 .input('email', sql.VarChar, email)
                 .input('tipo', sql.VarChar, tipo)
                 .input('id_turma', sql.Int, tipo === 'aluno' ? id_turma : null)
-                .query("UPDATE Usuarios SET nome=@nome, ra=@ra, email=@email, tipo=@tipo, id_turma=@id_turma WHERE id=@id");
+                .input('senha', sql.VarChar, senha || null) 
+                .query(`
+                    UPDATE Usuarios 
+                    SET nome=@nome, 
+                        ra=@ra, 
+                        email=@email, 
+                        tipo=@tipo, 
+                        id_turma=@id_turma,
+                        senha = ISNULL(@senha, senha)
+                    WHERE id=@id
+                `);
 
+            // Se for professor, atualiza os vínculos de turmas
             if (tipo === 'professor') {
-                await new sql.Request(transaction).input('u', sql.Int, id).query("DELETE FROM Professor_Turmas WHERE id_usuario = @u");
+                await new sql.Request(transaction)
+                    .input('u', sql.Int, id)
+                    .query("DELETE FROM Professor_Turmas WHERE id_usuario = @u");
+                
                 if (Array.isArray(turmas_professor)) {
                     for (let tId of turmas_professor) {
-                        await new sql.Request(transaction).input('u', sql.Int, id).input('t', sql.Int, tId).query("INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@u, @t)");
+                        await new sql.Request(transaction)
+                            .input('u', sql.Int, id)
+                            .input('t', sql.Int, tId)
+                            .query("INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@u, @t)");
                     }
                 }
             }
+            
             await transaction.commit();
-            res.json({ success: true });
-        } catch (e) { await transaction.rollback(); throw e; }
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+            res.json({ success: true, message: "Usuário atualizado!" });
+        } catch (e) { 
+            await transaction.rollback(); 
+            throw e; 
+        }
+    } catch (err) { 
+        console.error("Erro no PUT usuarios:", err);
+        res.status(500).json({ success: false, message: err.message }); 
+    }
 });
 
 app.delete('/admin/usuarios/:id', async (req, res) => {
@@ -288,17 +320,24 @@ app.delete('/admin/usuarios/:id', async (req, res) => {
 
 app.post('/login', async (req, res) => {
     const { ra, senha, tipo } = req.body;
+
     try {
         let pool = await sql.connect(dbConfig);
-        let result = await pool.request()
+        const result = await pool.request()
             .input('ra', sql.VarChar, ra)
             .input('senha', sql.VarChar, senha)
             .input('tipo', sql.VarChar, tipo)
-            .query("SELECT id, nome, ra, email, tipo FROM Usuarios WHERE ra = @ra AND senha = @senha AND tipo = @tipo");
-        
-        if (result.recordset.length > 0) res.json({ success: true, user: result.recordset[0] });
-        else res.json({ success: false, message: "RA ou Senha incorretos!" });
-    } catch (err) { res.status(500).json({ success: false }); }
+            // AQUI ESTÁ O SEGREDO: Usamos LOWER() para comparar tudo em minúsculo
+            .query("SELECT * FROM Usuarios WHERE ra = @ra AND senha = @senha AND LOWER(tipo) = LOWER(@tipo)");
+
+        if (result.recordset.length > 0) {
+            res.json({ success: true, user: result.recordset[0] });
+        } else {
+            res.json({ success: false, message: "Dados incorretos" });
+        }
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
 });
 // ==========================================
 //           ROTAS DE MATÉRIAS (V2)
@@ -513,3 +552,9 @@ app.post('/admin/aprovar-acesso', async (req, res) => {
 
 const PORT = 3000;
 app.listen(PORT, '0.0.0.0', () => { console.log(`🚀 Servidor UniCheck ativo na porta ${PORT}`); });
+
+
+//===============================================================================
+//              ROTAS DE ALUNOS
+//===============================================================================
+

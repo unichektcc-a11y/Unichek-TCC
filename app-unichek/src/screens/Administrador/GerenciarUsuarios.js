@@ -78,37 +78,71 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
   };
 
   const salvar = async () => {
-    if (!nome || !ra || (!editandoId && !senha)) {
-      return Alert.alert("Erro", "Preencha os campos obrigatórios.");
-    }
-    
-    setLoading(true);
-    try {
-      const baseUrl = await getApiUrl();
-      // Se tiver editandoId, usa PUT, se não, usa POST
-      const url = editandoId ? `${baseUrl}/admin/usuarios/${editandoId}` : `${baseUrl}/admin/cadastrar`;
-      const metodo = editandoId ? 'PUT' : 'POST';
+    // 1. Verificação de trava (Se já estiver carregando, não faz nada)
+    if (loading) return;
 
-      const res = await fetch(url, {
-        method: metodo,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          nome, ra, senha, tipo,
-          email: email, 
-          id_turma: tipo === 'aluno' ? idTurma : null, 
-          turmas_professor: tipo === 'professor' ? turmasProfessor : [] 
-        })
-      });
-      
-      const data = await res.json();
-      if (data.success) {
-        Alert.alert("Sucesso", editandoId ? "Usuário atualizado!" : "Usuário cadastrado!");
-        cancelarEdicao();
-        carregarDados();
-      }
-    } catch (e) { Alert.alert("Erro", "Falha ao salvar."); }
-    finally { setLoading(false); }
-  };
+    // 2. Validação de campos obrigatórios
+    if (!nome || !ra) {
+        return Alert.alert("Atenção", "Nome e RA são obrigatórios.");
+    }
+
+    if (!editandoId && !senha) {
+        return Alert.alert("Atenção", "Defina uma senha para o novo cadastro.");
+    }
+
+    setLoading(true);
+    console.log("Iniciando processo de salvar...");
+
+    try {
+        const baseUrl = await getApiUrl();
+        
+        // URL Dinâmica: Se tem ID, vai para a rota de edição, senão cadastro
+        const url = editandoId 
+            ? `${baseUrl}/admin/usuarios/${editandoId}` 
+            : `${baseUrl}/admin/cadastrar`;
+
+        const metodo = editandoId ? 'PUT' : 'POST';
+
+        // Montagem do Objeto (Igual ao que o SQL espera)
+        const dadosParaEnviar = {
+            nome,
+            ra,
+            email,
+            tipo,
+            id_turma: tipo === 'aluno' ? idTurma : null,
+            turmas_professor: tipo === 'professor' ? turmasProfessor : []
+        };
+
+        // Só envia a senha se o usuário digitou algo
+        if (senha && senha.trim() !== "") {
+            dadosParaEnviar.senha = senha;
+        }
+
+        console.log("Enviando dados para:", url, dadosParaEnviar);
+
+        const response = await fetch(url, {
+            method: metodo,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(dadosParaEnviar)
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            Alert.alert("Sucesso", editandoId ? "Usuário atualizado!" : "Usuário cadastrado!");
+            cancelarEdicao(); // Limpa os campos
+            await carregarDados(); // Atualiza a lista embaixo
+        } else {
+            Alert.alert("Erro do Servidor", data.message || "Não foi possível salvar.");
+        }
+
+    } catch (error) {
+        console.error("Erro na requisição salvar:", error);
+        Alert.alert("Erro de Conexão", "Não foi possível alcançar o servidor UniCheck.");
+    } finally {
+        setLoading(false);
+    }
+};
 
   const excluirUsuario = (id) => {
     Alert.alert("Excluir", "Remover este usuário?", [

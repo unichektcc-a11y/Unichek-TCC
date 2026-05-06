@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-// 1. Importações da pasta HOME
+// --- 1. IMPORTAÇÕES DAS TELAS ---
 import HomeScreen from './src/screens/Home/HomeScreen';
 import LoginAdmin from './src/screens/Home/LoginAdmin';
 import LoginProfessor from './src/screens/Home/LoginProfessor';
@@ -10,17 +10,27 @@ import LoginAluno from './src/screens/Home/LoginAluno';
 import SolicitarAcesso from './src/screens/Home/SolicitarAcesso';
 import EsqueciSenha from './src/screens/Home/EsqueciSenha';
 
-// 2. Importações da pasta ADMINISTRADOR
+// Telas Administrativas
 import GerenciarUsuarios from './src/screens/Administrador/GerenciarUsuarios';
 import GerenciarMaterias from './src/screens/Administrador/GerenciarMaterias';
 import GerenciarTurmas from './src/screens/Administrador/GerenciarTurmas';
 import DashboardAdmin from './src/screens/Administrador/DashboardAdmin';
 import GerenciarSolicitacoes from './src/screens/Administrador/GerenciarSolicitacoes';
 
+// Telas de Perfil (Aluno e Professor)
+import HomeAluno from './src/screens/Aluno/HomeAluno';
+import HomeProfessor from './src/screens/Professor/HomeProfessor';
+
 export default function App() {
   const [telaAtual, setTelaAtual] = useState('HOME');
-  const [usuarioLogado, setUsuarioLogado] = useState('');
+  const [usuarioLogado, setUsuarioLogado] = useState(null);
   const [dadosSolicitacao, setDadosSolicitacao] = useState(null);
+
+  // Função centralizada para Logout
+  const handleLogout = () => {
+    setUsuarioLogado(null);
+    setTelaAtual('HOME');
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -33,38 +43,41 @@ export default function App() {
           <HomeScreen onNavigate={(tela) => setTelaAtual(tela)} />
         )}
 
+        {/* --- LOGIN ADMINISTRADOR --- */}
         {telaAtual === 'LOGIN_ADMIN' && (
           <LoginAdmin 
             onBack={() => setTelaAtual('HOME')} 
             onSolicitarAcesso={() => setTelaAtual('SOLICITAR_ACESSO')}
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
             onLoginSucesso={(user) => {
-              setUsuarioLogado(user.nome);
+              setUsuarioLogado(user); 
               setTelaAtual('DASHBOARD_ADM'); 
             }}
           />
         )}
 
+        {/* --- LOGIN PROFESSOR --- */}
         {telaAtual === 'LOGIN_PROFESSOR' && (
           <LoginProfessor 
             onBack={() => setTelaAtual('HOME')} 
             onSolicitarAcesso={() => setTelaAtual('SOLICITAR_ACESSO')}
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
             onLoginSucesso={(user) => {
-              setUsuarioLogado(user.nome);
-              setTelaAtual('HOME'); 
+              setUsuarioLogado(user);
+              setTelaAtual('HOME_PROFESSOR');
             }}
           />
         )}
 
+        {/* --- LOGIN ALUNO --- */}
         {telaAtual === 'LOGIN_ALUNO' && (
           <LoginAluno 
             onBack={() => setTelaAtual('HOME')} 
             onSolicitarAcesso={() => setTelaAtual('SOLICITAR_ACESSO')}
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
             onLoginSucesso={(user) => {
-              setUsuarioLogado(user.nome);
-              setTelaAtual('HOME'); 
+              setUsuarioLogado(user);
+              setTelaAtual('HOME_ALUNO');
             }}
           />
         )}
@@ -78,19 +91,32 @@ export default function App() {
           <EsqueciSenha onBack={() => setTelaAtual('HOME')} />
         )}
 
+        {/* --- ÁREA DO PROFESSOR (AZUL) --- */}
+        {telaAtual === 'HOME_PROFESSOR' && (
+          <HomeProfessor 
+            user={usuarioLogado} 
+            onLogout={handleLogout} 
+          />
+        )}
+
+        {/* --- ÁREA DO ALUNO (VERDE) --- */}
+        {telaAtual === 'HOME_ALUNO' && (
+          <HomeAluno 
+            user={usuarioLogado} 
+            onLogout={handleLogout} 
+            onNavigate={(tela) => setTelaAtual(tela)} 
+          />
+        )}
+
         {/* --- FLUXO ADMINISTRATIVO --- */}
         {telaAtual === 'DASHBOARD_ADM' && (
           <DashboardAdmin 
-            nome={usuarioLogado} 
-            onVoltar={() => {
-              setTelaAtual('HOME');
-              setUsuarioLogado('');
-            }} 
+            nome={usuarioLogado?.nome} 
+            onVoltar={handleLogout} 
             onNavigate={(tela) => setTelaAtual(tela)}
           />
         )}
 
-        {/* AUDITORIA: Lista de solicitações pendentes */}
         {telaAtual === 'GERENCIAR_SOLICITACOES' && (
           <GerenciarSolicitacoes 
             onBack={() => setTelaAtual('DASHBOARD_ADM')} 
@@ -101,7 +127,6 @@ export default function App() {
           />
         )}
 
-        {/* GESTÃO: Cadastro final de usuários (com preenchimento automático) */}
         {telaAtual === 'GERENCIAR_USER' && (
           <GerenciarUsuarios 
             onBack={() => {
@@ -112,7 +137,6 @@ export default function App() {
           />
         )}
 
-        {/* OUTROS GERENCIAMENTOS */}
         {telaAtual === 'GERENCIAR_TURMAS' && (
           <GerenciarTurmas onBack={() => setTelaAtual('DASHBOARD_ADM')} />
         )}
