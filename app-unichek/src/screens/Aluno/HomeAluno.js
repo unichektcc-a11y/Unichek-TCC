@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, StatusBar } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import CalendarioAcademico from '../CalendarioAcademico';
 
-export default function HomeAluno({ user, onLogout, onNavigate }) {
+export default function HomeAluno({ user, onLogout }) {
   // Cores do tema Verde
   const greenTheme = {
     primary: '#2E7D32', // Verde escuro (Header)
@@ -10,6 +11,19 @@ export default function HomeAluno({ user, onLogout, onNavigate }) {
     background: '#F1F8E9', // Verde bem clarinho (Fundo)
     card: '#FFFFFF',
   };
+
+  const [subtela, setSubtela] = useState('home');
+
+  if (subtela === 'calendario') {
+    return (
+      <CalendarioAcademico
+        user={user}
+        modo="aluno"
+        theme={{ primary: greenTheme.primary, secondary: greenTheme.secondary, pale: greenTheme.background }}
+        onBack={() => setSubtela('home')}
+      />
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -30,16 +44,13 @@ export default function HomeAluno({ user, onLogout, onNavigate }) {
         <Text style={styles.sectionTitle}>Sua Vida Acadêmica</Text>
 
         {/* BOX: CALENDÁRIO DE PROVAS */}
-        <TouchableOpacity 
-          style={styles.card} 
-          onPress={() => alert('Em breve: Calendário de Provas')}
-        >
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('calendario')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="calendar-clock" size={32} color={greenTheme.secondary} />
           </View>
           <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Calendário de Provas</Text>
-            <Text style={styles.cardSubtitle}>Confira datas, horários e locais.</Text>
+            <Text style={styles.cardTitle}>Calendário acadêmico</Text>
+            <Text style={styles.cardSubtitle}>Provas, trabalhos e atividades divulgadas pelos professores.</Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>

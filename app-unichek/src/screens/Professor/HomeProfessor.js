@@ -1,6 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, StatusBar } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import CriarProvaProfessor from './CriarProvaProfessor';
+import BancoQuestoesProfessor from './BancoQuestoesProfessor';
+import CorrigirProvaProfessor from './CorrigirProvaProfessor';
+import CalendarioAcademico from '../CalendarioAcademico';
 
 export default function HomeProfessor({ user, onLogout }) {
   // Tema Azul para o Professor
@@ -10,6 +14,46 @@ export default function HomeProfessor({ user, onLogout }) {
     background: '#E8EAF6', // Azul bem clarinho
     card: '#FFFFFF',
   };
+
+  const [subtela, setSubtela] = useState('home');
+
+  if (subtela === 'criarProva') {
+    return (
+      <CriarProvaProfessor
+        user={user}
+        onBack={() => setSubtela('home')}
+      />
+    );
+  }
+
+  if (subtela === 'bancoQuestoes') {
+    return (
+      <BancoQuestoesProfessor
+        user={user}
+        onBack={() => setSubtela('home')}
+      />
+    );
+  }
+
+  if (subtela === 'corrigirProva') {
+    return (
+      <CorrigirProvaProfessor
+        user={user}
+        onBack={() => setSubtela('home')}
+      />
+    );
+  }
+
+  if (subtela === 'calendario') {
+    return (
+      <CalendarioAcademico
+        user={user}
+        modo="professor"
+        theme={{ primary: blueTheme.primary, secondary: blueTheme.secondary, pale: blueTheme.background }}
+        onBack={() => setSubtela('home')}
+      />
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -30,16 +74,27 @@ export default function HomeProfessor({ user, onLogout }) {
         <Text style={styles.sectionTitle}>Gestão Acadêmica</Text>
 
         {/* BOX: CORRIGIR PROVA */}
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('calendario')}>
+          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
+            <MaterialCommunityIcons name="calendar-month-outline" size={32} color={blueTheme.secondary} />
+          </View>
+          <View style={styles.cardInfo}>
+            <Text style={styles.cardTitle}>Calendário acadêmico</Text>
+            <Text style={styles.cardSubtitle}>Lançar provas, trabalhos e atividades por turma.</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
+        </TouchableOpacity>
+
         <TouchableOpacity 
           style={styles.card} 
-          onPress={() => alert('Em breve: Módulo de Correção')}
+          onPress={() => setSubtela('corrigirProva')}
         >
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="clipboard-check-outline" size={32} color={blueTheme.secondary} />
           </View>
           <View style={styles.cardInfo}>
             <Text style={styles.cardTitle}>Corrigir Prova</Text>
-            <Text style={styles.cardSubtitle}>Lançar notas e validar gabaritos.</Text>
+            <Text style={styles.cardSubtitle}>Teste de leitura de bolhas (OMR) e nota da questão 1.</Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
@@ -47,7 +102,7 @@ export default function HomeProfessor({ user, onLogout }) {
         {/* BOX: ELABORAR PROVA */}
         <TouchableOpacity 
           style={styles.card}
-          onPress={() => alert('Em breve: Criador de Avaliações')}
+          onPress={() => setSubtela('criarProva')}
         >
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="file-plus-outline" size={32} color={blueTheme.secondary} />
@@ -62,14 +117,14 @@ export default function HomeProfessor({ user, onLogout }) {
         {/* BOX: BANCO DE QUESTÕES */}
         <TouchableOpacity 
           style={styles.card}
-          onPress={() => alert('Em breve: Repositório de Questões')}
+          onPress={() => setSubtela('bancoQuestoes')}
         >
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="database-edit-outline" size={32} color={blueTheme.secondary} />
           </View>
           <View style={styles.cardInfo}>
             <Text style={styles.cardTitle}>Banco de Questões</Text>
-            <Text style={styles.cardSubtitle}>Gerencie suas questões salvas.</Text>
+            <Text style={styles.cardSubtitle}>Cadastre questões por matéria; elas entram no pool para provas aleatórias.</Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>

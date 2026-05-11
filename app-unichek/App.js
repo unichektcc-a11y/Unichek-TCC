@@ -104,7 +104,6 @@ export default function App() {
           <HomeAluno 
             user={usuarioLogado} 
             onLogout={handleLogout} 
-            onNavigate={(tela) => setTelaAtual(tela)} 
           />
         )}
 

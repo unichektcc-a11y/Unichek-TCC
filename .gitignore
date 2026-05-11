@@ -1,0 +1,16 @@
+# Lock na raiz sem package.json (evita commit acidental)
+/package-lock.json
+
+node_modules/
+.expo/
+dist/
+web-build/
+.env
+.env.*
+!.env.example
+
+# Credenciais SQL locais — copie dbConfig.example.js para dbConfig.js
+api-unichek/dbConfig.js
+
+*.log
+.DS_Store

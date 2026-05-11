@@ -1,22 +1,101 @@
 const express = require('express');
 const sql = require('mssql');
 const cors = require('cors');
+const multer = require('multer');
+const dbConfig = require('./dbConfig');
+const { analisarLinhaBolhasDemo } = require('./omrDemo');
 
+const uploadOmr = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 15 * 1024 * 1024 },
+});
 
 const app = express();
 app.use(express.json());
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE'], allowedHeaders: ['Content-Type'] }));
 
-const dbConfig = {
-    user: 'Allan22612_SQLLogin_1', 
-    password: 'vezwlsvhvv', // Clique em "COPY TO CLIPBOARD" lá no site do Somee e cole a senha aqui
-    server: 'unichekdb.mssql.somee.com', 
-    database: 'unichekdb', 
-    options: { 
-        encrypt: false, // O Somee gratuito geralmente prefere false aqui
-        trustServerCertificate: true 
+const LETRAS_QUESTAO = ['A', 'B', 'C', 'D', 'E'];
+
+/**
+ * Valida o payload de questões objetivas (enunciado, A–E, gabarito).
+ * @param {unknown} questoes
+ * @returns {{ ok: false, status: number, message: string } | { ok: true, lista: { enunciado: string, alternativa_correta: string, opcoes: { A: string, B: string, C: string, D: string, E: string } }[] }}
+ */
+function sanitizarListaQuestoesObjetivas(questoes) {
+    const letras = new Set(LETRAS_QUESTAO);
+    if (!Array.isArray(questoes) || questoes.length === 0) {
+        return { ok: false, status: 400, message: 'Inclua ao menos uma questão.' };
     }
-};
+    /** @type {{ enunciado: string, alternativa_correta: string, opcoes: { A: string, B: string, C: string, D: string, E: string } }[]} */
+    const listaSanitizada = [];
+    for (let i = 0; i < questoes.length; i++) {
+        const q = questoes[i];
+        const enun = (q?.enunciado || '').trim();
+        const alt = (q?.alternativa_correta || '').toUpperCase().trim();
+        const altBody = q?.alternativas;
+        if (!enun || !letras.has(alt)) {
+            return { ok: false, status: 400, message: `Questão ${i + 1}: enunciado e gabarito (A–E) são obrigatórios.` };
+        }
+        if (!altBody || typeof altBody !== 'object') {
+            return { ok: false, status: 400, message: `Questão ${i + 1}: envie as alternativas (A a E) pelo fluxo atual do app.` };
+        }
+        const opcoes = {
+            A: (altBody.A ?? '').trim(),
+            B: (altBody.B ?? '').trim(),
+            C: (altBody.C ?? '').trim(),
+            D: (altBody.D ?? '').trim(),
+            E: (altBody.E ?? '').trim(),
+        };
+        const faltando = LETRAS_QUESTAO.filter((k) => !opcoes[k]);
+        if (faltando.length) {
+            return { ok: false, status: 400, message: `Questão ${i + 1}: preencha o texto das cinco alternativas (faltando conteúdo).` };
+        }
+        listaSanitizada.push({ enunciado: enun, alternativa_correta: alt, opcoes });
+    }
+    return { ok: true, lista: listaSanitizada };
+}
+
+/** Gabarito vindo do SQL (char/buffer) → letra A–E para JSON seguro no app. */
+function normalizarGabaritoChar(v) {
+    if (v == null || v === undefined) return 'A';
+    if (Buffer.isBuffer(v) && v.length > 0) {
+        const ch = String.fromCharCode(v[0]).toUpperCase().trim().charAt(0);
+        return LETRAS_QUESTAO.includes(ch) ? ch : 'A';
+    }
+    const s = String(v).trim().toUpperCase();
+    const ch = s.charAt(0);
+    return LETRAS_QUESTAO.includes(ch) ? ch : 'A';
+}
+
+function serializarProvaCab(row) {
+    const dc = row.dt_criacao;
+    let dtIso = null;
+    if (dc instanceof Date && !Number.isNaN(dc.getTime())) dtIso = dc.toISOString();
+    else if (dc != null && dc !== undefined) dtIso = String(dc);
+    return {
+        id: Number(row.id),
+        titulo: String(row.titulo ?? ''),
+        dt_criacao: dtIso,
+        id_materia: Number(row.id_materia),
+        id_turma: Number(row.id_turma),
+        nome_materia: String(row.nome_materia ?? ''),
+        nome_turma: String(row.nome_turma ?? ''),
+        turno_turma: String(row.turno_turma ?? ''),
+    };
+}
+
+function serializarQuestoesProvaLista(rows) {
+    return (rows || []).map((q) => ({
+        ordem: Number(q.ordem),
+        enunciado: String(q.enunciado ?? ''),
+        opcao_a: String(q.opcao_a ?? ''),
+        opcao_b: String(q.opcao_b ?? ''),
+        opcao_c: String(q.opcao_c ?? ''),
+        opcao_d: String(q.opcao_d ?? ''),
+        opcao_e: String(q.opcao_e ?? ''),
+        alternativa_correta: normalizarGabaritoChar(q.alternativa_correta),
+    }));
+}
 
 // ==========================================
 //           ROTAS DE TURMAS
@@ -339,6 +418,731 @@ app.post('/login', async (req, res) => {
         res.status(500).json({ success: false, message: err.message });
     }
 });
+
+// ==========================================
+//      ROTAS DO PROFESSOR — PROVAS
+// ==========================================
+
+app.get('/professor/:id/turmas', async (req, res) => {
+    const idProfessor = parseInt(req.params.id, 10);
+    if (Number.isNaN(idProfessor)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        let result = await pool.request().input('id', sql.Int, idProfessor).query(`
+            SELECT t.id, t.nome_turma, t.periodo 
+            FROM Professor_Turmas pt 
+            INNER JOIN Turmas t ON pt.id_turma = t.id 
+            WHERE pt.id_usuario = @id 
+            ORDER BY t.nome_turma ASC
+        `);
+        res.json({ success: true, lista: result.recordset });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/professor/:id/provas/:idProva', async (req, res) => {
+    const idProfessor = parseInt(req.params.id, 10);
+    const idProva = parseInt(req.params.idProva, 10);
+    if (Number.isNaN(idProfessor) || Number.isNaN(idProva)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        const cab = await pool.request().input('pid', sql.Int, idProfessor).input('idp', sql.Int, idProva).query(`
+            SELECT p.id, p.titulo, p.dt_criacao, p.id_materia, p.id_turma,
+                   m.nome_materia, t.nome_turma, t.periodo AS turno_turma
+            FROM Provas p
+            INNER JOIN Materias m ON p.id_materia = m.id
+            INNER JOIN Turmas t ON p.id_turma = t.id
+            WHERE p.id = @idp AND p.id_professor = @pid
+        `);
+        if (!cab.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Prova não encontrada ou não pertence a você.' });
+        }
+        const qs = await pool.request().input('idp', sql.Int, idProva).query(`
+            SELECT ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta
+            FROM Questoes_Prova
+            WHERE id_prova = @idp
+            ORDER BY ordem ASC
+        `);
+        const prova = serializarProvaCab(cab.recordset[0]);
+        const questoes = serializarQuestoesProvaLista(qs.recordset);
+        const payload = JSON.stringify({ success: true, prova, questoes });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.status(200).send(payload);
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas Provas não encontradas — execute migracao_provas.sql no servidor SQL.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.delete('/professor/:pid/provas/:idProva', async (req, res) => {
+    const idP = parseInt(req.params.pid, 10);
+    const idProva = parseInt(req.params.idProva, 10);
+    if (Number.isNaN(idP) || Number.isNaN(idProva)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        const del = await pool.request().input('pid', sql.Int, idP).input('idp', sql.Int, idProva).query(`
+            DELETE FROM Provas WHERE id = @idp AND id_professor = @pid
+        `);
+        const ra = del.rowsAffected;
+        const n = Array.isArray(ra) ? ra[0] : ra;
+        if (!n) {
+            return res.status(404).json({ success: false, message: 'Prova não encontrada ou não pertence a você.' });
+        }
+        res.json({ success: true, message: 'Prova excluída com sucesso.' });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas Provas não encontradas — execute migracao_provas.sql no servidor SQL.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** Laboratório OMR: foto da faixa central com 5 bolhas preenchidas (A–E); compara só com a questão 1. */
+app.post(
+    '/professor/:pid/provas/:idProva/omr-teste',
+    (req, res, next) => {
+        const idP = parseInt(req.params.pid, 10);
+        const idProva = parseInt(req.params.idProva, 10);
+        if (Number.isNaN(idP) || Number.isNaN(idProva)) {
+            return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+        }
+        uploadOmr.single('foto')(req, res, (err) => {
+            if (err) {
+                return res.status(400).json({ success: false, message: err.message || 'Falha no upload da imagem.' });
+            }
+            next();
+        });
+    },
+    async (req, res) => {
+        const idP = parseInt(req.params.pid, 10);
+        const idProva = parseInt(req.params.idProva, 10);
+        if (!req.file?.buffer?.length) {
+            return res.status(400).json({
+                success: false,
+                message: 'Envie uma imagem no campo multipart "foto" (câmera ou galeria).',
+            });
+        }
+        try {
+            let pool = await sql.connect(dbConfig);
+            const cab = await pool.request().input('pid', sql.Int, idP).input('idp', sql.Int, idProva).query(`
+                SELECT p.id FROM Provas p WHERE p.id = @idp AND p.id_professor = @pid
+            `);
+            if (!cab.recordset.length) {
+                return res.status(404).json({ success: false, message: 'Prova não encontrada.' });
+            }
+            const q1 = await pool.request().input('idp', sql.Int, idProva).query(`
+                SELECT TOP 1 alternativa_correta
+                FROM Questoes_Prova WHERE id_prova = @idp ORDER BY ordem ASC
+            `);
+            if (!q1.recordset.length) {
+                return res.status(400).json({ success: false, message: 'Esta prova não tem questões.' });
+            }
+            const gab = String(q1.recordset[0].alternativa_correta || '')
+                .trim()
+                .toUpperCase()
+                .charAt(0);
+            const omr = await analisarLinhaBolhasDemo(req.file.buffer);
+            const leu = omr.escolhida;
+            const acertou = omr.certeza && leu === gab;
+            res.json({
+                success: true,
+                demo: true,
+                omr,
+                gabarito_questao_1: gab,
+                acertou_questao_1: acertou,
+                nota_demo_uma_questao: acertou ? 10 : 0,
+                mensagem: omr.certeza
+                    ? `Opção mais escura na faixa central: ${leu}. Gabarito da questão 1: ${gab}.`
+                    : 'Contraste baixo entre as colunas A–E. Use boa luz, foco nítido e caneta preta preenchendo uma bolha na faixa central da foto.',
+            });
+        } catch (e) {
+            const msg = e.message || '';
+            if (/unsupported image format|Input buffer/i.test(msg)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Imagem inválida ou formato não suportado. Use JPEG ou PNG.',
+                });
+            }
+            res.status(500).json({ success: false, message: msg });
+        }
+    },
+);
+
+app.get('/professor/:id/provas', async (req, res) => {
+    const idProfessor = parseInt(req.params.id, 10);
+    if (Number.isNaN(idProfessor)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        let result = await pool.request().input('pid', sql.Int, idProfessor).query(`
+            SELECT p.id, p.titulo, p.dt_criacao, m.nome_materia, t.nome_turma, t.periodo AS turno_turma
+            FROM Provas p
+            INNER JOIN Materias m ON p.id_materia = m.id
+            INNER JOIN Turmas t ON p.id_turma = t.id
+            WHERE p.id_professor = @pid
+            ORDER BY p.dt_criacao DESC
+        `);
+        res.json({ success: true, lista: result.recordset });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas Provas não encontradas — execute migracao_provas.sql no servidor SQL.',
+                lista: [],
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/professor/provas', async (req, res) => {
+    const { id_professor, id_materia, id_turma, titulo, questoes } = req.body;
+    const idProfNum = parseInt(id_professor, 10);
+    const idMatNum = parseInt(id_materia, 10);
+    const idTurNum = parseInt(id_turma, 10);
+
+    const tituloTrim = (titulo || '').trim();
+
+    if (
+        Number.isNaN(idProfNum) ||
+        Number.isNaN(idMatNum) ||
+        Number.isNaN(idTurNum) ||
+        !tituloTrim
+    ) {
+        return res.status(400).json({ success: false, message: 'Preencha título, matéria e turma (IDs numéricos).' });
+    }
+    const sanit = sanitizarListaQuestoesObjetivas(questoes);
+    if (!sanit.ok) {
+        return res.status(sanit.status).json({ success: false, message: sanit.message });
+    }
+    const listaSanitizada = sanit.lista;
+
+    try {
+        let pool = await sql.connect(dbConfig);
+
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('m', sql.Int, idMatNum)
+            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+        }
+
+        const vProfTur = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('t', sql.Int, idTurNum)
+            .query('SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t');
+        if (!vProfTur.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+        }
+
+        const vMatTur = await pool.request()
+            .input('m', sql.Int, idMatNum)
+            .input('t', sql.Int, idTurNum)
+            .query('SELECT 1 AS ok FROM Materia_Turmas WHERE id_materia = @m AND id_turma = @t');
+        if (!vMatTur.recordset.length) {
+            return res.status(400).json({ success: false, message: 'Esta matéria não é ministrada nesta turma.' });
+        }
+
+        let transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            const insP = await new sql.Request(transaction)
+                .input('titulo', sql.NVarChar(200), tituloTrim)
+                .input('prof', sql.Int, idProfNum)
+                .input('mat', sql.Int, idMatNum)
+                .input('tur', sql.Int, idTurNum)
+                .query(`
+                    INSERT INTO Provas (titulo, id_professor, id_materia, id_turma)
+                    OUTPUT INSERTED.id AS id_prova
+                    VALUES (@titulo, @prof, @mat, @tur)
+                `);
+            const idProva = insP.recordset[0].id_prova;
+
+            for (let i = 0; i < listaSanitizada.length; i++) {
+                const qi = listaSanitizada[i];
+                const op = qi.opcoes;
+                await new sql.Request(transaction)
+                    .input('idp', sql.Int, idProva)
+                    .input('ord', sql.Int, i + 1)
+                    .input('enu', sql.NVarChar(1000), qi.enunciado)
+                    .input('oa', sql.NVarChar(500), op.A.slice(0, 500))
+                    .input('ob', sql.NVarChar(500), op.B.slice(0, 500))
+                    .input('oc', sql.NVarChar(500), op.C.slice(0, 500))
+                    .input('od', sql.NVarChar(500), op.D.slice(0, 500))
+                    .input('oe', sql.NVarChar(500), op.E.slice(0, 500))
+                    .input('alt', sql.Char(1), qi.alternativa_correta)
+                    .query(`
+                        INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
+                        VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt)
+                    `);
+            }
+            await transaction.commit();
+            res.status(201).json({ success: true, message: 'Prova criada com sucesso!', id_prova: idProva });
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas de provas ausentes no banco. Execute o script migracao_provas.sql no servidor.',
+            });
+        }
+        if (/opcao_a/i.test(msg) && (/invalid column name/i.test(msg) || /coluna não encontrada/i.test(msg))) {
+            return res.status(503).json({
+                success: false,
+                message: 'Colunas opcao_a…e ausentes. Execute migracao_questoes_opcao_texto.sql no SQL Server.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+// --- Banco de questões (pool por matéria) ---
+app.get('/professor/:id/banco-questoes', async (req, res) => {
+    const idProfessor = parseInt(req.params.id, 10);
+    const idMateria = parseInt(req.query.id_materia, 10);
+    if (Number.isNaN(idProfessor)) {
+        return res.status(400).json({ success: false, message: 'ID de professor inválido.' });
+    }
+    if (Number.isNaN(idMateria)) {
+        return res.status(400).json({ success: false, message: 'Informe id_materia na query (matéria).' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, idProfessor)
+            .input('m', sql.Int, idMateria)
+            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+        }
+        const result = await pool.request().input('m', sql.Int, idMateria).query(`
+            SELECT TOP (500) qb.id, qb.id_materia, qb.id_professor_criador, qb.enunciado,
+                   qb.opcao_a, qb.opcao_b, qb.opcao_c, qb.opcao_d, qb.opcao_e, qb.alternativa_correta, qb.dt_criacao,
+                   u.nome AS nome_criador
+            FROM Questoes_Banco qb
+            INNER JOIN Usuarios u ON qb.id_professor_criador = u.id
+            WHERE qb.id_materia = @m
+            ORDER BY qb.dt_criacao DESC
+        `);
+        const countReq = await pool.request().input('m', sql.Int, idMateria).query(`
+            SELECT COUNT(*) AS n FROM Questoes_Banco WHERE id_materia = @m
+        `);
+        const total = countReq.recordset[0]?.n ?? result.recordset.length;
+        res.json({ success: true, lista: result.recordset, total });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabela Questoes_Banco não encontrada — execute migracao_banco_questoes.sql no SQL Server.',
+                lista: [],
+                total: 0,
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/professor/banco-questoes', async (req, res) => {
+    const { id_professor, id_materia, questoes } = req.body;
+    const idProfNum = parseInt(id_professor, 10);
+    const idMatNum = parseInt(id_materia, 10);
+    if (Number.isNaN(idProfNum) || Number.isNaN(idMatNum)) {
+        return res.status(400).json({ success: false, message: 'id_professor e id_materia devem ser numéricos.' });
+    }
+    const sanit = sanitizarListaQuestoesObjetivas(questoes);
+    if (!sanit.ok) {
+        return res.status(sanit.status).json({ success: false, message: sanit.message });
+    }
+    const listaSanitizada = sanit.lista;
+
+    try {
+        let pool = await sql.connect(dbConfig);
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('m', sql.Int, idMatNum)
+            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+        }
+
+        let transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            for (let i = 0; i < listaSanitizada.length; i++) {
+                const qi = listaSanitizada[i];
+                const op = qi.opcoes;
+                await new sql.Request(transaction)
+                    .input('mat', sql.Int, idMatNum)
+                    .input('prof', sql.Int, idProfNum)
+                    .input('enu', sql.NVarChar(1000), qi.enunciado)
+                    .input('oa', sql.NVarChar(500), op.A.slice(0, 500))
+                    .input('ob', sql.NVarChar(500), op.B.slice(0, 500))
+                    .input('oc', sql.NVarChar(500), op.C.slice(0, 500))
+                    .input('od', sql.NVarChar(500), op.D.slice(0, 500))
+                    .input('oe', sql.NVarChar(500), op.E.slice(0, 500))
+                    .input('alt', sql.Char(1), qi.alternativa_correta)
+                    .query(`
+                        INSERT INTO Questoes_Banco (id_materia, id_professor_criador, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
+                        VALUES (@mat, @prof, @enu, @oa, @ob, @oc, @od, @oe, @alt)
+                    `);
+            }
+            await transaction.commit();
+            res.status(201).json({
+                success: true,
+                message: listaSanitizada.length === 1 ? 'Questão salva no banco.' : `${listaSanitizada.length} questões salvas no banco.`,
+            });
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabela Questoes_Banco ausente. Execute migracao_banco_questoes.sql no servidor.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/professor/provas/aleatoria', async (req, res) => {
+    const { id_professor, id_materia, id_turma, titulo, quantidade_questoes } = req.body;
+    const idProfNum = parseInt(id_professor, 10);
+    const idMatNum = parseInt(id_materia, 10);
+    const idTurNum = parseInt(id_turma, 10);
+    const qtd = parseInt(quantidade_questoes, 10);
+    const tituloTrim = (titulo || '').trim();
+
+    if (Number.isNaN(idProfNum) || Number.isNaN(idMatNum) || Number.isNaN(idTurNum) || !tituloTrim) {
+        return res.status(400).json({ success: false, message: 'Preencha título, matéria e turma (IDs numéricos).' });
+    }
+    if (Number.isNaN(qtd) || qtd < 1 || qtd > 200) {
+        return res.status(400).json({ success: false, message: 'quantidade_questoes deve ser entre 1 e 200.' });
+    }
+
+    try {
+        let pool = await sql.connect(dbConfig);
+
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('m', sql.Int, idMatNum)
+            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+        }
+
+        const vProfTur = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('t', sql.Int, idTurNum)
+            .query('SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t');
+        if (!vProfTur.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+        }
+
+        const vMatTur = await pool.request()
+            .input('m', sql.Int, idMatNum)
+            .input('t', sql.Int, idTurNum)
+            .query('SELECT 1 AS ok FROM Materia_Turmas WHERE id_materia = @m AND id_turma = @t');
+        if (!vMatTur.recordset.length) {
+            return res.status(400).json({ success: false, message: 'Esta matéria não é ministrada nesta turma.' });
+        }
+
+        const cntReq = await pool.request().input('m', sql.Int, idMatNum).query(`
+            SELECT COUNT(*) AS n FROM Questoes_Banco WHERE id_materia = @m
+        `);
+        const totalBanco = cntReq.recordset[0]?.n ?? 0;
+        if (totalBanco < qtd) {
+            return res.status(400).json({
+                success: false,
+                message: `No banco há ${totalBanco} questão(ões) nesta matéria. Cadastre mais no Banco de Questões ou reduza a quantidade (${qtd} solicitadas).`,
+            });
+        }
+
+        const sorteadas = await pool.request().input('m', sql.Int, idMatNum).input('q', sql.Int, qtd).query(`
+            SELECT TOP (@q) enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta
+            FROM Questoes_Banco
+            WHERE id_materia = @m
+            ORDER BY NEWID()
+        `);
+        const linhas = sorteadas.recordset;
+        if (linhas.length < qtd) {
+            return res.status(500).json({ success: false, message: 'Falha ao sortear questões. Tente novamente.' });
+        }
+
+        let transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            const insP = await new sql.Request(transaction)
+                .input('titulo', sql.NVarChar(200), tituloTrim)
+                .input('prof', sql.Int, idProfNum)
+                .input('mat', sql.Int, idMatNum)
+                .input('tur', sql.Int, idTurNum)
+                .query(`
+                    INSERT INTO Provas (titulo, id_professor, id_materia, id_turma)
+                    OUTPUT INSERTED.id AS id_prova
+                    VALUES (@titulo, @prof, @mat, @tur)
+                `);
+            const idProva = insP.recordset[0].id_prova;
+
+            for (let i = 0; i < linhas.length; i++) {
+                const row = linhas[i];
+                await new sql.Request(transaction)
+                    .input('idp', sql.Int, idProva)
+                    .input('ord', sql.Int, i + 1)
+                    .input('enu', sql.NVarChar(1000), row.enunciado)
+                    .input('oa', sql.NVarChar(500), String(row.opcao_a).slice(0, 500))
+                    .input('ob', sql.NVarChar(500), String(row.opcao_b).slice(0, 500))
+                    .input('oc', sql.NVarChar(500), String(row.opcao_c).slice(0, 500))
+                    .input('od', sql.NVarChar(500), String(row.opcao_d).slice(0, 500))
+                    .input('oe', sql.NVarChar(500), String(row.opcao_e).slice(0, 500))
+                    .input('alt', sql.Char(1), String(row.alternativa_correta).trim().charAt(0))
+                    .query(`
+                        INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
+                        VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt)
+                    `);
+            }
+            await transaction.commit();
+            res.status(201).json({
+                success: true,
+                message: `Prova criada com ${qtd} questões sorteadas do banco.`,
+                id_prova: idProva,
+            });
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Banco de questões não configurado. Execute migracao_banco_questoes.sql no SQL Server.',
+            });
+        }
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas de provas ausentes no banco. Execute o script migracao_provas.sql no servidor.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+// ==========================================
+//      AGENDA (CALENDÁRIO — PROFESSOR / ALUNO)
+// ==========================================
+
+app.get('/usuario/:id/agenda', async (req, res) => {
+    const userId = parseInt(req.params.id, 10);
+    const ano = parseInt(req.query.ano, 10);
+    const mes = parseInt(req.query.mes, 10);
+
+    if (Number.isNaN(userId) || Number.isNaN(ano) || Number.isNaN(mes) || mes < 1 || mes > 12) {
+        return res.status(400).json({ success: false, message: 'Parâmetros inválidos.' });
+    }
+
+    try {
+        let pool = await sql.connect(dbConfig);
+        const uRes = await pool.request()
+            .input('uid', sql.Int, userId)
+            .query(`
+                SELECT id, LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) AS tipo_lc, id_turma 
+                FROM Usuarios WHERE id = @uid
+            `);
+
+        if (!uRes.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+        }
+
+        const u = uRes.recordset[0];
+        let turmaIds = [];
+
+        if (u.tipo_lc === 'aluno') {
+            if (!u.id_turma) {
+                return res.json({ success: true, lista: [] });
+            }
+            turmaIds = [u.id_turma];
+        } else if (u.tipo_lc === 'professor') {
+            const rTur = await pool.request()
+                .input('uid', sql.Int, userId)
+                .query('SELECT id_turma FROM Professor_Turmas WHERE id_usuario = @uid');
+            turmaIds = rTur.recordset.map((x) => x.id_turma);
+            if (!turmaIds.length) {
+                return res.json({ success: true, lista: [] });
+            }
+        } else {
+            return res.status(403).json({ success: false, message: 'Tipo de usuário não suportado.' });
+        }
+
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const lastDay = new Date(ano, mes, 0).getDate();
+        const dIni = `${ano}-${pad2(mes)}-01`;
+        const dFim = `${ano}-${pad2(mes)}-${pad2(lastDay)}`;
+
+        let request = pool.request()
+            .input('dIni', sql.VarChar(10), dIni)
+            .input('dFim', sql.VarChar(10), dFim);
+
+        turmaIds.forEach((tid, idx) => {
+            request.input(`tur${idx}`, sql.Int, tid);
+        });
+        const inTurmas = turmaIds.map((_, idx) => `@tur${idx}`).join(',');
+
+        const sqlQuery = `
+            SELECT e.id, e.id_turma, e.id_professor, e.tipo, e.titulo, e.descricao,
+                   CONVERT(varchar(10), e.data_evento, 23) AS data_evento,
+                   e.hora, e.dt_criacao, t.nome_turma, t.periodo AS turno_turma
+            FROM Agenda_Eventos e
+            INNER JOIN Turmas t ON e.id_turma = t.id
+            WHERE e.id_turma IN (${inTurmas})
+              AND e.data_evento >= @dIni AND e.data_evento <= @dFim
+            ORDER BY e.data_evento ASC, ISNULL(e.hora, '') ASC
+        `;
+
+        const result = await request.query(sqlQuery);
+        res.json({ success: true, lista: result.recordset });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /agenda_eventos/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                lista: [],
+                message: 'Tabela Agenda_Eventos não encontrada. Execute migracao_agenda.sql no SQL Server.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/professor/agenda/eventos', async (req, res) => {
+    const { id_professor, id_turma, tipo, titulo, descricao, data_evento, hora } = req.body;
+    const tituloTrim = (titulo || '').trim().slice(0, 200);
+    const tipoNorm = String(tipo || '').trim().toLowerCase().slice(0, 30);
+    const descTrimRaw = String(descricao || '').trim().slice(0, 500);
+    const descFinal = descTrimRaw.length ? descTrimRaw : null;
+
+    const horaTrim = String(hora || '').trim();
+    let horaFinal = null;
+    if (/^\d{1,2}:\d{2}$/.test(horaTrim)) {
+        const [hh, mm] = horaTrim.split(':').map((x) => parseInt(x, 10));
+        if (!Number.isNaN(hh) && !Number.isNaN(mm) && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+            horaFinal = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+        }
+    }
+
+    const tiposValidos = ['prova', 'trabalho', 'atividade', 'evento', 'outro'];
+    const dataTrim = String(data_evento || '').trim();
+
+    if (!id_professor || !id_turma || !tituloTrim || !dataTrim) {
+        return res.status(400).json({ success: false, message: 'Turma, título e data são obrigatórios.' });
+    }
+    if (!tiposValidos.includes(tipoNorm)) {
+        return res.status(400).json({ success: false, message: 'Tipo inválido.' });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataTrim)) {
+        return res.status(400).json({ success: false, message: 'Use a data no formato AAAA-MM-DD.' });
+    }
+
+    try {
+        let pool = await sql.connect(dbConfig);
+
+        const vProfTur = await pool.request()
+            .input('p', sql.Int, id_professor)
+            .input('t', sql.Int, id_turma)
+            .query('SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t');
+        if (!vProfTur.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+        }
+
+        const insReq = pool.request()
+            .input('tur', sql.Int, id_turma)
+            .input('prof', sql.Int, id_professor)
+            .input('tipo', sql.NVarChar(30), tipoNorm)
+            .input('tit', sql.NVarChar(200), tituloTrim)
+            .input('dta', sql.VarChar(10), dataTrim);
+
+        if (descFinal !== null) {
+            insReq.input('des', sql.NVarChar(500), descFinal);
+        } else {
+            insReq.input('des', sql.NVarChar(500), null);
+        }
+        if (horaFinal !== null) {
+            insReq.input('hr', sql.NVarChar(5), horaFinal);
+        } else {
+            insReq.input('hr', sql.NVarChar(5), null);
+        }
+
+        await insReq.query(`
+            INSERT INTO Agenda_Eventos (id_turma, id_professor, tipo, titulo, descricao, data_evento, hora)
+            VALUES (@tur, @prof, @tipo, @tit, @des, CAST(@dta AS DATE), @hr)
+        `);
+
+        res.status(201).json({ success: true, message: 'Evento lançado no calendário.' });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /agenda_eventos/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabela Agenda_Eventos ausente. Execute migracao_agenda.sql no servidor.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.delete('/professor/agenda/eventos/:id', async (req, res) => {
+    const idEvento = parseInt(req.params.id, 10);
+    const id_professor = parseInt(req.query.id_professor, 10);
+
+    if (Number.isNaN(idEvento) || Number.isNaN(id_professor)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+
+    try {
+        let pool = await sql.connect(dbConfig);
+        const del = await pool.request()
+            .input('eid', sql.Int, idEvento)
+            .input('pid', sql.Int, id_professor)
+            .query('DELETE FROM Agenda_Eventos WHERE id = @eid AND id_professor = @pid');
+
+        if ((del.rowsAffected || [0])[0] === 0) {
+            return res.status(404).json({ success: false, message: 'Evento não encontrado ou sem permissão.' });
+        }
+
+        res.json({ success: true, message: 'Evento removido.' });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 // ==========================================
 //           ROTAS DE MATÉRIAS (V2)
 // ==========================================
@@ -552,9 +1356,4 @@ app.post('/admin/aprovar-acesso', async (req, res) => {
 
 const PORT = 3000;
 app.listen(PORT, '0.0.0.0', () => { console.log(`🚀 Servidor UniCheck ativo na porta ${PORT}`); });
-
-
-//===============================================================================
-//              ROTAS DE ALUNOS
-//===============================================================================
 
