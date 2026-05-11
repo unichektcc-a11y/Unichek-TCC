@@ -8,6 +8,8 @@
     "migrate-agenda": "node migrate-agenda.js",
     "migrate-banco-questoes": "node migrate-banco-questoes.js",
     "migrate-provas": "node migrate-provas.js",
+    "migrate-cloud": "node run-cloud-sql.js",
+    "test-db": "node test-db-connection.js",
     "seed:banco-questoes": "node seed-banco-questoes.js",
     "seed:move-bd": "node move-seed-para-banco-de-dados.js",
     "start": "node index.js"

@@ -4,6 +4,7 @@ const cors = require('cors');
 const multer = require('multer');
 const dbConfig = require('./dbConfig');
 const { analisarLinhaBolhasDemo } = require('./omrDemo');
+const { montarHtmlCapaProva, formatarDataProvaCapa } = require('./capaProvaHtml');
 
 const uploadOmr = multer({
     storage: multer.memoryStorage(),
@@ -485,6 +486,46 @@ app.get('/professor/:id/provas/:idProva', async (req, res) => {
     }
 });
 
+/** Capa OMR (folha de respostas) com matéria, data, professor e título preenchidos a partir da prova. */
+app.get('/professor/:pid/provas/:idProva/capa', async (req, res) => {
+    const idP = parseInt(req.params.pid, 10);
+    const idProva = parseInt(req.params.idProva, 10);
+    if (Number.isNaN(idP) || Number.isNaN(idProva)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        const cab = await pool.request().input('pid', sql.Int, idP).input('idp', sql.Int, idProva).query(`
+            SELECT p.titulo, p.dt_criacao, m.nome_materia, u.nome AS nome_professor
+            FROM Provas p
+            INNER JOIN Materias m ON p.id_materia = m.id
+            INNER JOIN Usuarios u ON p.id_professor = u.id
+            WHERE p.id = @idp AND p.id_professor = @pid
+        `);
+        if (!cab.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Prova não encontrada ou não pertence a você.' });
+        }
+        const row = cab.recordset[0];
+        const html = montarHtmlCapaProva({
+            materia: row.nome_materia,
+            dataTexto: formatarDataProvaCapa(row.dt_criacao),
+            professorNome: row.nome_professor,
+            titulo: row.titulo,
+        });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(html);
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas Provas não encontradas — execute migracao_provas.sql no servidor SQL.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 app.delete('/professor/:pid/provas/:idProva', async (req, res) => {
     const idP = parseInt(req.params.pid, 10);
     const idProva = parseInt(req.params.idProva, 10);
@@ -697,7 +738,12 @@ app.post('/professor/provas', async (req, res) => {
                     `);
             }
             await transaction.commit();
-            res.status(201).json({ success: true, message: 'Prova criada com sucesso!', id_prova: idProva });
+            res.status(201).json({
+                success: true,
+                message: 'Prova criada com sucesso!',
+                id_prova: idProva,
+                capa_path: `/professor/${idProfNum}/provas/${idProva}/capa`,
+            });
         } catch (e) {
             await transaction.rollback();
             throw e;
@@ -933,6 +979,7 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
                 success: true,
                 message: `Prova criada com ${qtd} questões sorteadas do banco.`,
                 id_prova: idProva,
+                capa_path: `/professor/${idProfNum}/provas/${idProva}/capa`,
             });
         } catch (e) {
             await transaction.rollback();

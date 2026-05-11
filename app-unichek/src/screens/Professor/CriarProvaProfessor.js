@@ -12,6 +12,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Modal,
+  Linking,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
@@ -150,6 +151,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
   const [qtdSorteio, setQtdSorteio] = useState('10');
   const [provaPdfModal, setProvaPdfModal] = useState(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
+  const [gerandoCapa, setGerandoCapa] = useState(false);
   const [abaElaborar, setAbaElaborar] = useState('nova');
   const [mostrarTodasProvasList, setMostrarTodasProvasList] = useState(false);
   const [excluindoId, setExcluindoId] = useState(null);
@@ -171,6 +173,111 @@ export default function CriarProvaProfessor({ user, onBack }) {
     if (mostrarTodasProvasList) return provasExistentes;
     return provasExistentes.slice(0, 3);
   }, [provasExistentes, mostrarTodasProvasList]);
+
+  const capaPath = useCallback((idProva) => {
+    if (!Number.isFinite(pid) || !Number.isFinite(numId(idProva))) return null;
+    return `/professor/${pid}/provas/${numId(idProva)}/capa`;
+  }, [pid]);
+
+  const abrirCapaNoNavegador = useCallback(
+    async (idProva) => {
+      const path = capaPath(idProva);
+      if (!path) return;
+      try {
+        const baseUrl = await getApiUrl();
+        const url = `${baseUrl.replace(/\/$/, '')}${path}`;
+        const supported = await Linking.canOpenURL(url);
+        if (supported) await Linking.openURL(url);
+        else Alert.alert('Capa', `Abra no navegador:\n${url}`);
+      } catch (e) {
+        Alert.alert('Capa', e?.message || 'Não foi possível abrir o link.');
+      }
+    },
+    [capaPath],
+  );
+
+  const gerarPdfCapaOmR = useCallback(
+    async (idProva) => {
+      if (!Number.isFinite(pid)) return;
+      const idp = numId(idProva);
+      if (!Number.isFinite(idp)) return;
+
+      if (Platform.OS === 'web') {
+        await abrirCapaNoNavegador(idp);
+        setProvaPdfModal(null);
+        return;
+      }
+
+      setGerandoCapa(true);
+      try {
+        const baseUrl = await getApiUrl();
+        const res = await fetch(`${baseUrl}${capaPath(idp)}`);
+        const raw = await res.text();
+        const ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+        if (!res.ok) {
+          let msg = `HTTP ${res.status}`;
+          try {
+            const j = JSON.parse(raw);
+            if (j.message) msg = j.message;
+          } catch {
+            /* ignore */
+          }
+          Alert.alert('Capa', msg);
+          return;
+        }
+        if (!ct.includes('text/html')) {
+          Alert.alert('Capa', 'Resposta inesperada do servidor (não é HTML).');
+          return;
+        }
+
+        const printOpts = {
+          html: raw,
+          width: 595,
+          height: 842,
+        };
+        if (Platform.OS === 'android') {
+          printOpts.textZoom = 100;
+        }
+        if (Platform.OS === 'ios') {
+          printOpts.margins = { left: 8, right: 8, top: 8, bottom: 8 };
+        }
+
+        let uri;
+        try {
+          const out = await Print.printToFileAsync(printOpts);
+          uri = out?.uri;
+        } catch (pe) {
+          Alert.alert('Capa', pe?.message || String(pe));
+          return;
+        }
+        if (!uri) {
+          Alert.alert('Capa', 'Não foi possível gerar o arquivo.');
+          return;
+        }
+
+        try {
+          const pode = await Sharing.isAvailableAsync();
+          if (pode) {
+            await Sharing.shareAsync(uri, {
+              mimeType: 'application/pdf',
+              UTI: Platform.OS === 'ios' ? 'com.adobe.pdf' : undefined,
+              dialogTitle: 'Salvar ou compartilhar capa (PDF)',
+            });
+          } else {
+            Alert.alert('Capa gerada', uri);
+          }
+        } catch (se) {
+          Alert.alert('Capa', `PDF criado em:\n${uri}\n\n${se?.message || se}`);
+        }
+        setProvaPdfModal(null);
+      } catch (e) {
+        Alert.alert('Capa', e?.message || 'Falha na conexão.');
+      } finally {
+        setGerandoCapa(false);
+      }
+    },
+    [pid, capaPath, abrirCapaNoNavegador],
+  );
 
   const carregarTudo = useCallback(async () => {
     if (pid == null) return;
@@ -355,7 +462,18 @@ export default function CriarProvaProfessor({ user, onBack }) {
       }
 
       if (data.success && res.ok) {
-        Alert.alert('Sucesso', data.message || 'Prova criada.');
+        const idNova = data.id_prova;
+        const botoes = [];
+        if (Number.isFinite(numId(idNova))) {
+          botoes.push({
+            text: 'Capa OMR (folha resposta)',
+            onPress: () => {
+              gerarPdfCapaOmR(idNova);
+            },
+          });
+        }
+        botoes.push({ text: 'OK' });
+        Alert.alert('Sucesso', data.message || 'Prova criada.', botoes);
         setTitulo('');
         setMateriaId(null);
         setTurmaId(null);
@@ -421,7 +539,18 @@ export default function CriarProvaProfessor({ user, onBack }) {
         return;
       }
       if (data.success && res.ok) {
-        Alert.alert('Sucesso', data.message || 'Prova criada.');
+        const idNova = data.id_prova;
+        const botoes = [];
+        if (Number.isFinite(numId(idNova))) {
+          botoes.push({
+            text: 'Capa OMR (folha resposta)',
+            onPress: () => {
+              gerarPdfCapaOmR(idNova);
+            },
+          });
+        }
+        botoes.push({ text: 'OK' });
+        Alert.alert('Sucesso', data.message || 'Prova criada.', botoes);
         setTitulo('');
         setMateriaId(null);
         setTurmaId(null);
@@ -983,7 +1112,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                             {p.nome_materia} · {p.nome_turma} ({p.turno_turma})
                           </Text>
                           <Text style={styles.provaMetaDim}>{fmtData(p.dt_criacao)}</Text>
-                          <Text style={styles.provaToquePdf}>PDF</Text>
+                          <Text style={styles.provaToquePdf}>PDF / capa OMR</Text>
                         </View>
                         <MaterialCommunityIcons name="chevron-right" size={22} color="#BDBDBD" />
                       </TouchableOpacity>
@@ -1030,7 +1159,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
         visible={provaPdfModal != null}
         transparent
         animationType="fade"
-        onRequestClose={() => !gerandoPdf && setProvaPdfModal(null)}
+        onRequestClose={() => !gerandoPdf && !gerandoCapa && setProvaPdfModal(null)}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -1045,26 +1174,41 @@ export default function CriarProvaProfessor({ user, onBack }) {
               </>
             )}
             <Text style={styles.modalAjuda}>
-              Gera um PDF com enunciados, alternativas e uma seção de gabarito ao final (para uso do professor).
+              Gera um PDF com enunciados, alternativas e gabarito (professor), ou a capa OMR com dados da prova e
+              quadradinhos para o aluno preencher.
             </Text>
             <TouchableOpacity
-              style={[styles.modalBtnPdf, gerandoPdf && styles.primaryBtnDisabled]}
+              style={[styles.modalBtnPdf, (gerandoPdf || gerandoCapa) && styles.primaryBtnDisabled]}
               onPress={gerarPdfProva}
-              disabled={gerandoPdf}
+              disabled={gerandoPdf || gerandoCapa}
             >
               {gerandoPdf ? (
                 <ActivityIndicator color="#FFF" />
               ) : (
                 <>
                   <MaterialCommunityIcons name="file-pdf-box" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.modalBtnPdfTxt}>Gerar PDF</Text>
+                  <Text style={styles.modalBtnPdfTxt}>PDF da prova (professor)</Text>
+                </>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modalBtnCapa, (gerandoPdf || gerandoCapa) && styles.primaryBtnDisabled]}
+              onPress={() => provaPdfModal && gerarPdfCapaOmR(provaPdfModal.id)}
+              disabled={gerandoPdf || gerandoCapa}
+            >
+              {gerandoCapa ? (
+                <ActivityIndicator color="#FFF" />
+              ) : (
+                <>
+                  <MaterialCommunityIcons name="card-account-details-outline" size={22} color="#FFF" style={{ marginRight: 8 }} />
+                  <Text style={styles.modalBtnCapaTxt}>Capa OMR (alunos)</Text>
                 </>
               )}
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.modalBtnFechar}
-              onPress={() => !gerandoPdf && setProvaPdfModal(null)}
-              disabled={gerandoPdf}
+              onPress={() => !gerandoPdf && !gerandoCapa && setProvaPdfModal(null)}
+              disabled={gerandoPdf || gerandoCapa}
             >
               <Text style={styles.modalBtnFecharTxt}>Fechar</Text>
             </TouchableOpacity>
@@ -1223,6 +1367,16 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   modalBtnPdfTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
+  modalBtnCapa: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#00695C',
+    paddingVertical: 14,
+    borderRadius: 12,
+    marginTop: 10,
+  },
+  modalBtnCapaTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
   modalBtnFechar: { alignItems: 'center', paddingVertical: 14, marginTop: 8 },
   modalBtnFecharTxt: { color: '#3949AB', fontSize: 16, fontWeight: '600' },
   label: { fontSize: 13, fontWeight: '600', color: '#424242', marginBottom: 6 },
