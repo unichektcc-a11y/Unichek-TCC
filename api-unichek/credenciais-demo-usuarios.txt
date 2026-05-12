@@ -1,0 +1,22 @@
+UniCheck — contas de demonstração (ambiente de teste)
+Data de referência: seed api-unichek/seed-usuarios-demo.sql
+
+No aplicativo, o login usa o RA como usuário e a senha abaixo.
+Todas as contas usam a mesma senha: 1234
+
+--------------------------------------------------------------------------------
+Nome no sistema          | Perfil      | RA (login) | Senha
+--------------------------------------------------------------------------------
+Allan (admin)            | admin       | 900000001  | 1234
+Renan (admin)            | admin       | 900000002  | 1234
+Gustavo (admin)          | admin       | 900000003  | 1234
+Allan (professor)        | professor   | 900000004  | 1234
+Renan (professor)        | professor   | 900000005  | 1234
+Gustavo (professor)      | professor   | 900000006  | 1234
+Allan (aluno)            | aluno       | 900000007  | 1234
+Renan (aluno)            | aluno       | 900000008  | 1234
+Gustavo (aluno)          | aluno       | 900000009  | 1234
+--------------------------------------------------------------------------------
+
+Observação: ao rodar novamente "npm run seed:usuarios-demo", turmas, matérias e
+estes usuários são recriados do zero com esta mesma lista.

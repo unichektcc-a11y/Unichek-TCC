@@ -12,6 +12,8 @@
     "test-db": "node test-db-connection.js",
     "seed:banco-questoes": "node seed-banco-questoes.js",
     "seed:move-bd": "node move-seed-para-banco-de-dados.js",
+    "seed:usuarios-demo": "node seed-usuarios-demo.js",
+    "seed:questoes-enem": "node seed-questoes-banco-enem.js",
     "start": "node index.js"
   },
   "keywords": [],
