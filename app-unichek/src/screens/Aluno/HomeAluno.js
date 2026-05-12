@@ -1,18 +1,91 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, StatusBar } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  StatusBar,
+  ActivityIndicator,
+  RefreshControl,
+} from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { getApiUrl } from '../../config/api';
 import CalendarioAcademico from '../CalendarioAcademico';
 
+const TIPO_INFO = {
+  prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
+  trabalho: { icone: 'file-document-edit-outline', cor: '#1565C0', label: 'Trabalho' },
+  atividade: { icone: 'pencil-outline', cor: '#6A1B9A', label: 'Atividade' },
+  evento: { icone: 'calendar-star', cor: '#2E7D32', label: 'Evento' },
+  outro: { icone: 'bookmark-outline', cor: '#455A64', label: 'Outro' },
+};
+
+function formatarDataCurta(yyyyMmDd) {
+  if (!yyyyMmDd || typeof yyyyMmDd !== 'string') return '';
+  const [a, m, d] = yyyyMmDd.split('-');
+  if (!a || !m || !d) return yyyyMmDd;
+  return `${d}/${m}`;
+}
+
+function diasAteEvento(yyyyMmDd) {
+  if (!yyyyMmDd) return null;
+  const [a, m, d] = yyyyMmDd.split('-').map((x) => parseInt(x, 10));
+  if (!a || !m || !d) return null;
+  const alvo = new Date(a, m - 1, d);
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+  const diffMs = alvo.getTime() - hoje.getTime();
+  return Math.round(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function rotuloDias(dias) {
+  if (dias === null || Number.isNaN(dias)) return '';
+  if (dias === 0) return 'Hoje';
+  if (dias === 1) return 'Amanhã';
+  if (dias < 0) return `${Math.abs(dias)}d atrás`;
+  return `em ${dias}d`;
+}
+
 export default function HomeAluno({ user, onLogout }) {
-  // Cores do tema Verde
   const greenTheme = {
-    primary: '#2E7D32', // Verde escuro (Header)
-    secondary: '#4CAF50', // Verde médio (Ícones)
-    background: '#F1F8E9', // Verde bem clarinho (Fundo)
+    primary: '#2E7D32',
+    secondary: '#4CAF50',
+    background: '#F1F8E9',
     card: '#FFFFFF',
   };
 
   const [subtela, setSubtela] = useState('home');
+  const [resumo, setResumo] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const carregarResumo = useCallback(async (silencioso = false) => {
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
+    if (!silencioso) setLoading(true);
+    try {
+      const apiUrl = await getApiUrl();
+      const r = await fetch(`${apiUrl}/aluno/${user.id}/resumo`);
+      const data = await r.json();
+      if (data?.success && data.resumo) setResumo(data.resumo);
+    } catch (err) {
+      console.log('Falha ao carregar resumo do aluno:', err.message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    carregarResumo();
+  }, [carregarResumo]);
+
+  useEffect(() => {
+    if (subtela === 'home') carregarResumo(true);
+  }, [subtela, carregarResumo]);
 
   if (subtela === 'calendario') {
     return (
@@ -25,25 +98,116 @@ export default function HomeAluno({ user, onLogout }) {
     );
   }
 
+  const proximos = resumo?.proximos_eventos || [];
+  const proxima = proximos[0];
+  const diasProxima = proxima ? diasAteEvento(proxima.data_evento) : null;
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={greenTheme.primary} />
-      
-      {/* HEADER */}
+
       <View style={[styles.header, { backgroundColor: greenTheme.primary }]}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.welcomeText}>Olá,</Text>
-          <Text style={styles.userName}>{user?.nome || 'Aluno'}</Text>
+          <Text style={styles.userName} numberOfLines={1}>{user?.nome || 'Aluno'}</Text>
+          {resumo?.turma ? (
+            <Text style={styles.userTurma} numberOfLines={1}>
+              {resumo.turma}{resumo.turno_turma ? ` • ${resumo.turno_turma}` : ''}
+            </Text>
+          ) : null}
         </View>
         <TouchableOpacity onPress={onLogout} style={styles.logoutBtn}>
           <MaterialCommunityIcons name="logout" size={24} color="#FFF" />
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={styles.menuContainer}>
-        <Text style={styles.sectionTitle}>Sua Vida Acadêmica</Text>
+      <ScrollView
+        contentContainerStyle={styles.menuContainer}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              carregarResumo(true);
+            }}
+            colors={[greenTheme.primary]}
+            tintColor={greenTheme.primary}
+          />
+        }
+      >
+        <Text style={styles.sectionTitle}>Visão geral</Text>
 
-        {/* BOX: CALENDÁRIO DE PROVAS */}
+        {loading && !resumo ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator color={greenTheme.primary} />
+          </View>
+        ) : (
+          <>
+            <View style={styles.statsRow}>
+              <View style={[styles.statCard, { borderLeftColor: '#C62828' }]}>
+                <MaterialCommunityIcons name="clipboard-text-outline" size={22} color="#C62828" />
+                <Text style={styles.statNumber}>{resumo?.total_provas_futuras ?? 0}</Text>
+                <Text style={styles.statLabel}>Provas marcadas</Text>
+              </View>
+              <View style={[styles.statCard, { borderLeftColor: greenTheme.secondary }]}>
+                <MaterialCommunityIcons name="calendar-multiple-check" size={22} color={greenTheme.secondary} />
+                <Text style={styles.statNumber}>{resumo?.total_eventos_futuros ?? 0}</Text>
+                <Text style={styles.statLabel}>Eventos próximos</Text>
+              </View>
+            </View>
+
+            {proxima ? (
+              <View style={[styles.destaqueCard, { backgroundColor: '#FFEBEE', borderLeftColor: '#C62828' }]}>
+                <MaterialCommunityIcons name="alert-circle-outline" size={22} color="#C62828" />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.destaqueLabel}>Próximo compromisso</Text>
+                  <Text style={styles.destaqueTitulo} numberOfLines={1}>{proxima.titulo}</Text>
+                  <Text style={styles.destaqueSub}>
+                    {(TIPO_INFO[proxima.tipo] || TIPO_INFO.outro).label} • {formatarDataCurta(proxima.data_evento)}{proxima.hora ? ` às ${proxima.hora}` : ''} • {rotuloDias(diasProxima)}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            <View style={styles.panel}>
+              <View style={styles.panelHeader}>
+                <MaterialCommunityIcons name="calendar-check-outline" size={18} color={greenTheme.primary} />
+                <Text style={styles.panelTitle}>Próximos compromissos</Text>
+                <TouchableOpacity onPress={() => setSubtela('calendario')}>
+                  <Text style={[styles.panelLink, { color: greenTheme.secondary }]}>Ver agenda</Text>
+                </TouchableOpacity>
+              </View>
+              {proximos.length === 0 ? (
+                <Text style={styles.emptyText}>Nenhum compromisso futuro publicado.</Text>
+              ) : (
+                proximos.map((ev) => {
+                  const info = TIPO_INFO[ev.tipo] || TIPO_INFO.outro;
+                  const dias = diasAteEvento(ev.data_evento);
+                  return (
+                    <View key={ev.id} style={styles.eventoLinha}>
+                      <View style={[styles.eventoIconBox, { backgroundColor: `${info.cor}1A` }]}>
+                        <MaterialCommunityIcons name={info.icone} size={20} color={info.cor} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.eventoTitulo} numberOfLines={1}>{ev.titulo}</Text>
+                        <Text style={styles.eventoSubtitulo} numberOfLines={1}>
+                          {info.label}{ev.hora ? ` • ${ev.hora}` : ''}
+                        </Text>
+                      </View>
+                      <View style={styles.eventoData}>
+                        <Text style={[styles.eventoDataNum, { color: info.cor }]}>{formatarDataCurta(ev.data_evento)}</Text>
+                        <Text style={styles.eventoDataDias}>{rotuloDias(dias)}</Text>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          </>
+        )}
+
+        <Text style={[styles.sectionTitle, { marginTop: 10 }]}>Sua Vida Acadêmica</Text>
+
         <TouchableOpacity style={styles.card} onPress={() => setSubtela('calendario')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="calendar-clock" size={32} color={greenTheme.secondary} />
@@ -55,11 +219,7 @@ export default function HomeAluno({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        {/* BOX: ACESSO AO GABARITO */}
-        <TouchableOpacity 
-          style={styles.card}
-          onPress={() => alert('Em breve: Gabaritos')}
-        >
+        <TouchableOpacity style={styles.card} onPress={() => alert('Em breve: Gabaritos')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="file-check-outline" size={32} color={greenTheme.secondary} />
           </View>
@@ -70,11 +230,7 @@ export default function HomeAluno({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        {/* BOX: HISTÓRICO DE NOTAS */}
-        <TouchableOpacity 
-          style={styles.card}
-          onPress={() => alert('Em breve: Histórico de Notas')}
-        >
+        <TouchableOpacity style={styles.card} onPress={() => alert('Em breve: Histórico de Notas')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="chart-box-outline" size={32} color={greenTheme.secondary} />
           </View>
@@ -84,7 +240,6 @@ export default function HomeAluno({ user, onLogout }) {
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
-
       </ScrollView>
     </View>
   );
@@ -105,11 +260,70 @@ const styles = StyleSheet.create({
   },
   welcomeText: { color: '#FFF', fontSize: 16, opacity: 0.9 },
   userName: { color: '#FFF', fontSize: 22, fontWeight: 'bold' },
+  userTurma: { color: '#FFF', fontSize: 12, opacity: 0.8, marginTop: 2 },
   logoutBtn: { backgroundColor: 'rgba(255,255,255,0.2)', padding: 8, borderRadius: 10 },
-  
-  menuContainer: { padding: 20 },
-  sectionTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 20, marginLeft: 5 },
-  
+
+  menuContainer: { padding: 20, paddingBottom: 40 },
+  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#555', marginBottom: 12, textTransform: 'uppercase', letterSpacing: 1 },
+
+  loadingBox: { paddingVertical: 30, alignItems: 'center' },
+
+  statsRow: { flexDirection: 'row', marginBottom: 12 },
+  statCard: {
+    flex: 1,
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 14,
+    marginHorizontal: 4,
+    borderLeftWidth: 4,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+  },
+  statNumber: { fontSize: 22, fontWeight: 'bold', color: '#222', marginTop: 6 },
+  statLabel: { fontSize: 12, color: '#666', marginTop: 2 },
+
+  destaqueCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 14,
+    borderLeftWidth: 4,
+    marginHorizontal: 4,
+    marginBottom: 12,
+  },
+  destaqueLabel: { fontSize: 11, color: '#777', textTransform: 'uppercase', letterSpacing: 0.5 },
+  destaqueTitulo: { fontSize: 15, fontWeight: 'bold', color: '#222', marginTop: 1 },
+  destaqueSub: { fontSize: 12, color: '#555', marginTop: 2 },
+
+  panel: {
+    backgroundColor: '#FFF',
+    borderRadius: 18,
+    padding: 14,
+    marginHorizontal: 4,
+    marginTop: 4,
+    marginBottom: 12,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+  },
+  panelHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  panelTitle: { flex: 1, marginLeft: 8, fontSize: 14, fontWeight: 'bold', color: '#1B5E20' },
+  panelLink: { fontSize: 12, fontWeight: '600' },
+  emptyText: { fontSize: 13, color: '#999', fontStyle: 'italic', paddingVertical: 6 },
+
+  eventoLinha: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F0F0F5' },
+  eventoIconBox: { width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  eventoTitulo: { fontSize: 14, fontWeight: '600', color: '#222' },
+  eventoSubtitulo: { fontSize: 12, color: '#777', marginTop: 1 },
+  eventoData: { alignItems: 'flex-end', marginLeft: 8 },
+  eventoDataNum: { fontSize: 14, fontWeight: 'bold' },
+  eventoDataDias: { fontSize: 11, color: '#888', marginTop: 1 },
+
   card: {
     backgroundColor: '#FFF',
     flexDirection: 'row',
@@ -123,13 +337,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
   },
-  iconBox: {
-    width: 60,
-    height: 60,
-    borderRadius: 15,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  iconBox: { width: 60, height: 60, borderRadius: 15, justifyContent: 'center', alignItems: 'center' },
   cardInfo: { flex: 1, marginLeft: 15 },
   cardTitle: { fontSize: 16, fontWeight: 'bold', color: '#333' },
   cardSubtitle: { fontSize: 13, color: '#777', marginTop: 2 },

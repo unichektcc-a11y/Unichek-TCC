@@ -1,12 +1,18 @@
 /**
- * HTML da capa oficial (OMR) — mesma folha usada em documentação/capa-prova-unicheck.
- * Matéria, data, professor e título vêm da prova criada no banco.
+ * HTML da capa oficial (OMR) e da prova completa (capa + questões).
+ * - Capa: identificação + gabarito por bolhas (com pré-preenchimento opcional para professor).
+ * - Prova: capa seguida das questões com enunciado, alternativas e (opcional) imagem.
  */
 const fs = require('fs');
 const path = require('path');
 
-const NUM_QUESTOES = 10;
+const NUM_QUESTOES_DEFAULT = 10;
 const OPCOES = ['A', 'B', 'C', 'D', 'E'];
+const ALTURAS_IMAGEM = {
+    pequena: 90,
+    media: 160,
+    grande: 240,
+};
 
 let logoDataUrlCache = null;
 
@@ -40,17 +46,21 @@ function cells(n) {
     return Array.from({ length: n }, () => '<span class="sq"></span>').join('');
 }
 
-function bubbleRow(q) {
-    const tds = OPCOES.map(
-        (o) => `
-          <td class="opt"><span class="bubble"></span><span class="lbl">${o}</span></td>`,
-    ).join('');
+function bubbleRow(q, marcada) {
+    const tds = OPCOES.map((o) => {
+        const cls = o === marcada ? 'bubble bubble-marcada' : 'bubble';
+        return `
+          <td class="opt"><span class="${cls}"></span><span class="lbl">${o}</span></td>`;
+    }).join('');
     return `        <tr><td class="qnum">${q}</td>${tds}</tr>`;
 }
 
-function bubbleTable(startQ, endQ) {
+function bubbleTable(startQ, endQ, gabarito) {
     const rows = [];
-    for (let q = startQ; q <= endQ; q++) rows.push(bubbleRow(q));
+    for (let q = startQ; q <= endQ; q++) {
+        const m = (gabarito && gabarito[q - 1]) ? String(gabarito[q - 1]).toUpperCase().charAt(0) : null;
+        rows.push(bubbleRow(q, m));
+    }
     return `<table class="bubbles" aria-label="Gabarito questões ${startQ} a ${endQ}">
       <thead>
         <tr>
@@ -74,27 +84,24 @@ function prefillOrDash(text) {
     return `<span class="prefill-txt">${escapeHtml(t)}</span>`;
 }
 
-/**
- * @param {{ materia?: string, dataTexto?: string, professorNome?: string, titulo?: string }} p
- * @returns {string}
- */
-function montarHtmlCapaProva(p) {
-    const logoDataUrl = getLogoDataUrl();
-    const half = Math.ceil(NUM_QUESTOES / 2);
-    const tableLeft = bubbleTable(1, half);
-    const tableRight = bubbleTable(half + 1, NUM_QUESTOES);
-    const titulo = (p.titulo || '').trim();
-    const tituloBloco = titulo
-        ? `<p class="prova-titulo-doc"><span class="lbl-mini">Título da prova</span><span class="titulo-txt">${escapeHtml(titulo)}</span></p>`
-        : '';
+function normalizarAlturaImagem(v) {
+    const k = String(v || '').trim().toLowerCase();
+    if (ALTURAS_IMAGEM[k]) return { chave: k, px: ALTURAS_IMAGEM[k] };
+    return { chave: 'media', px: ALTURAS_IMAGEM.media };
+}
 
-    return `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>UniCheck — Capa de prova</title>
-  <style>
+function normalizarImagemSrc(v) {
+    if (!v) return '';
+    const s = String(v).trim();
+    if (!s) return '';
+    if (/^data:image\//i.test(s)) return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    return `data:image/jpeg;base64,${s}`;
+}
+
+/** Folha CSS partilhada entre capa e prova completa (para mantermos o mesmo visual). */
+function estiloComum() {
+    return `
     :root {
       --ink: #0f172a;
       --muted: #475569;
@@ -356,7 +363,109 @@ function montarHtmlCapaProva(p) {
       vertical-align: middle;
       background: #fff;
     }
+    .bubble-marcada {
+      background: #1e293b;
+      box-shadow: inset 0 0 0 2px #fff;
+      border-color: #0f172a;
+    }
     .lbl { display: block; font-size: 7px; margin-top: 2px; color: var(--muted); font-weight: 600; }
+    .legenda-prof {
+      margin-top: 8px;
+      font-size: 9px;
+      color: var(--brand);
+      font-weight: 600;
+      text-align: center;
+      letter-spacing: 0.04em;
+    }
+    .legenda-prof span.amostra {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #1e293b;
+      vertical-align: middle;
+      margin-right: 4px;
+      box-shadow: inset 0 0 0 2px #fff;
+      border: 1.5px solid #0f172a;
+    }
+    .questoes-wrap { padding: 4px 4px 0; }
+    .questao {
+      page-break-inside: avoid;
+      break-inside: avoid;
+      margin-bottom: 14px;
+      border-left: 3px solid var(--brand);
+      padding: 8px 10px 8px 12px;
+      background: #fbfbff;
+      border-radius: 0 10px 10px 0;
+    }
+    .qnum-head {
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--brand);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin: 0 0 4px;
+    }
+    .qenun { font-size: 11px; line-height: 1.45; color: var(--ink); margin: 0 0 8px; }
+    .qimg-wrap { margin: 0 0 8px; text-align: center; }
+    .qimg-wrap img {
+      max-width: 100%;
+      height: auto;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      object-fit: contain;
+      display: inline-block;
+    }
+    .qalts { display: flex; flex-direction: column; gap: 4px; }
+    .qalt {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 10.5px;
+      line-height: 1.4;
+      padding: 3px 6px;
+      border-radius: 5px;
+    }
+    .qalt .letra {
+      font-weight: 800;
+      color: var(--brand);
+      flex-shrink: 0;
+      min-width: 14px;
+    }
+    .qalt.correta {
+      background: rgba(46, 125, 50, 0.10);
+      border: 1px dashed #2e7d32;
+    }
+    .qalt.correta .letra { color: #1b5e20; }
+    .gabarito-final {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border: 1px dashed var(--brand);
+      border-radius: 8px;
+      background: var(--soft);
+    }
+    .gabarito-final h3 {
+      margin: 0 0 6px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--brand);
+    }
+    .gabarito-final .resp-lista {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      font-size: 10px;
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .gabarito-final .resp-lista span.r {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 2px 6px;
+    }
+    .gabarito-final .resp-lista span.r b { color: var(--brand); }
     footer {
       margin-top: 10px;
       padding-top: 6px;
@@ -369,6 +478,7 @@ function montarHtmlCapaProva(p) {
       page-break-inside: avoid;
       flex-shrink: 0;
     }
+    .quebra { page-break-before: always; break-before: page; }
     @media print {
       html { height: 100%; }
       body {
@@ -391,10 +501,12 @@ function montarHtmlCapaProva(p) {
         border-radius: 6px;
         padding: 6mm 7mm 5mm;
         width: 100%;
+        box-sizing: border-box;
+      }
+      .page-card.cover {
         min-height: calc(297mm - 8mm);
         height: calc(297mm - 8mm);
         max-height: calc(297mm - 8mm);
-        box-sizing: border-box;
       }
       .page-main { flex: 1; min-height: 0; overflow: hidden; }
       header { padding: 8px 10px; margin: -4px -4px 8px -4px; }
@@ -420,15 +532,30 @@ function montarHtmlCapaProva(p) {
       footer { margin-top: 4px; padding-top: 4px; font-size: 7.5px; page-break-before: avoid; }
       .no-print { display: none; }
     }
-  </style>
-</head>
-<body>
-  <div class="sheet">
-    <p class="no-print" style="font-size:10px;color:#475569;margin:0 0 10px;">
-      Para PDF: <strong>Ctrl+P</strong> → <strong>Salvar como PDF</strong>.
-    </p>
-    <div class="page-card">
-    <div class="page-main">
+    `;
+}
+
+function montarBlocoCapa(p, opts) {
+    const numQ = Number(opts?.numeroQuestoes) > 0 ? Number(opts.numeroQuestoes) : NUM_QUESTOES_DEFAULT;
+    const gabaritoPreenchido = Array.isArray(opts?.gabarito) ? opts.gabarito : null;
+    const versaoProfessor = Boolean(opts?.versaoProfessor);
+    const logoDataUrl = getLogoDataUrl();
+    const half = Math.ceil(numQ / 2);
+    const tableLeft = bubbleTable(1, half, gabaritoPreenchido);
+    const tableRight = bubbleTable(half + 1, numQ, gabaritoPreenchido);
+    const titulo = (p?.titulo || '').trim();
+    const tituloBloco = titulo
+        ? `<p class="prova-titulo-doc"><span class="lbl-mini">Título da prova</span><span class="titulo-txt">${escapeHtml(titulo)}</span></p>`
+        : '';
+    const subtituloHeader = versaoProfessor
+        ? '<p>Identificação e gabarito oficial — versão do professor com respostas marcadas.</p>'
+        : '<p>Identificação e respostas oficiais — preencha com atenção (correção por imagem).</p>';
+
+    const legendaProfessor = versaoProfessor
+        ? '<p class="legenda-prof"><span class="amostra"></span>Bolha preenchida indica a alternativa correta (uso interno do professor).</p>'
+        : '';
+
+    return `
     <div class="page-flow">
     <header>
       <div class="logo-wrap">
@@ -436,8 +563,8 @@ function montarHtmlCapaProva(p) {
       </div>
       <div class="brand">
         <span class="tag">UniCheck</span>
-        <h1>Capa de prova</h1>
-        <p>Identificação e respostas oficiais — preencha com atenção (correção por imagem).</p>
+        <h1>Capa de prova${versaoProfessor ? ' — gabarito oficial' : ''}</h1>
+        ${subtituloHeader}
       </div>
     </header>
 
@@ -447,15 +574,15 @@ function montarHtmlCapaProva(p) {
       <div class="exam-meta">
         <div class="exam-field mat">
           <span class="lbl">Matéria</span>
-          <div class="exam-line exam-prefill">${prefillOrDash(p.materia)}</div>
+          <div class="exam-line exam-prefill">${prefillOrDash(p?.materia)}</div>
         </div>
         <div class="exam-field dt">
           <span class="lbl">Data</span>
-          <div class="exam-line exam-prefill">${prefillOrDash(p.dataTexto)}</div>
+          <div class="exam-line exam-prefill">${prefillOrDash(p?.dataTexto)}</div>
         </div>
         <div class="exam-field prof">
           <span class="lbl">Professor</span>
-          <div class="exam-line exam-prefill">${prefillOrDash(p.professorNome)}</div>
+          <div class="exam-line exam-prefill">${prefillOrDash(p?.professorNome)}</div>
         </div>
       </div>
     </div>
@@ -488,19 +615,156 @@ function montarHtmlCapaProva(p) {
     <div class="row-boxes">${cells(8)}</div>
 
     <div class="gab-section">
-      <h2 class="gabarito">Gabarito — 10 questões</h2>
-      <p class="instr">Marque somente a alternativa que considerar correta em cada questão.</p>
+      <h2 class="gabarito">Gabarito — ${numQ} questões</h2>
+      <p class="instr">${versaoProfessor
+            ? 'Versão do professor: a bolha preenchida indica a resposta oficial de cada questão.'
+            : 'Marque somente a alternativa que considerar correta em cada questão.'}</p>
 
       <div class="gab-wrap">
         <div class="gab-col">${tableLeft}</div>
         <div class="gab-col">${tableRight}</div>
       </div>
+      ${legendaProfessor}
     </div>
-    </div>
+    </div>`;
+}
+
+/**
+ * @param {{ materia?: string, dataTexto?: string, professorNome?: string, titulo?: string }} p
+ * @param {{ numeroQuestoes?: number, gabarito?: string[], versaoProfessor?: boolean }} [opts]
+ * @returns {string}
+ */
+function montarHtmlCapaProva(p, opts) {
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>UniCheck — Capa de prova</title>
+  <style>${estiloComum()}</style>
+</head>
+<body>
+  <div class="sheet">
+    <p class="no-print" style="font-size:10px;color:#475569;margin:0 0 10px;">
+      Para PDF: <strong>Ctrl+P</strong> → <strong>Salvar como PDF</strong>.
+    </p>
+    <div class="page-card cover">
+    <div class="page-main">
+    ${montarBlocoCapa(p || {}, opts || {})}
     <div class="page-spacer" aria-hidden="true"></div>
     </div>
 
     <footer>UniCheck · documento A4 · capa e folha de respostas objetivas</footer>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+function montarBlocoQuestoes(questoes, versaoProfessor) {
+    const lista = Array.isArray(questoes) ? questoes : [];
+    if (!lista.length) {
+        return '<p class="qenun"><em>Esta prova ainda não possui questões cadastradas.</em></p>';
+    }
+    const blocos = lista.map((q, i) => {
+        const n = i + 1;
+        const enun = escapeHtml(q.enunciado || '');
+        const correta = String(q.alternativa_correta || '').toUpperCase().charAt(0);
+        const textos = [q.opcao_a, q.opcao_b, q.opcao_c, q.opcao_d, q.opcao_e];
+        const opts = OPCOES.map((L, k) => {
+            const txt = escapeHtml(textos[k] || '');
+            const isCorreta = versaoProfessor && L === correta;
+            return `<div class="qalt${isCorreta ? ' correta' : ''}"><span class="letra">${L})</span><span>${txt}</span></div>`;
+        }).join('');
+        const imgSrc = normalizarImagemSrc(q.imagem);
+        const altura = normalizarAlturaImagem(q.imagem_altura);
+        const imgBloco = imgSrc
+            ? `<div class="qimg-wrap"><img src="${imgSrc}" alt="Imagem da questão ${n}" style="max-height:${altura.px}px" /></div>`
+            : '';
+        return `<div class="questao">
+        <p class="qnum-head">Questão ${n}</p>
+        <p class="qenun">${enun}</p>
+        ${imgBloco}
+        <div class="qalts">${opts}</div>
+      </div>`;
+    }).join('\n');
+
+    let gabaritoFinal = '';
+    if (versaoProfessor) {
+        const respostas = lista.map((q, i) => {
+            const g = String(q.alternativa_correta || '').toUpperCase().charAt(0) || '—';
+            return `<span class="r">Q${i + 1}: <b>${escapeHtml(g)}</b></span>`;
+        }).join('');
+        gabaritoFinal = `<div class="gabarito-final">
+        <h3>Gabarito completo (uso interno)</h3>
+        <div class="resp-lista">${respostas}</div>
+      </div>`;
+    }
+
+    return `<div class="questoes-wrap">${blocos}${gabaritoFinal}</div>`;
+}
+
+/**
+ * Monta HTML completo: capa + questões. A capa do professor já vem com as bolhas preenchidas
+ * e cada questão correta destacada.
+ * @param {object} p Dados da prova (titulo, nome_materia, nome_turma, turno_turma, dt_criacao, professorNome).
+ * @param {Array<object>} questoes Lista de questões (enunciado, opcao_a..e, alternativa_correta, imagem, imagem_altura).
+ * @param {{ versaoProfessor?: boolean }} [opts]
+ */
+function montarHtmlProvaCompleta(p, questoes, opts) {
+    const versaoProfessor = Boolean(opts?.versaoProfessor);
+    const lista = Array.isArray(questoes) ? questoes : [];
+    const gabarito = versaoProfessor
+        ? lista.map((q) => String(q?.alternativa_correta || '').toUpperCase().charAt(0))
+        : null;
+    const dadosCapa = {
+        materia: p?.nome_materia || p?.materia || '',
+        dataTexto: p?.dataTexto || formatarDataProvaCapa(p?.dt_criacao),
+        professorNome: p?.professorNome || p?.nome_professor || '',
+        titulo: p?.titulo || '',
+    };
+    const tituloPag = `UniCheck — ${escapeHtml(p?.titulo || 'Prova')}${versaoProfessor ? ' (professor)' : ''}`;
+    const subTitulo = `${escapeHtml(p?.nome_materia || '')} · ${escapeHtml(p?.nome_turma || '')}${
+        p?.turno_turma ? ` (${escapeHtml(p.turno_turma)})` : ''
+    }`;
+
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${tituloPag}</title>
+  <style>${estiloComum()}</style>
+</head>
+<body>
+  <div class="sheet">
+    <p class="no-print" style="font-size:10px;color:#475569;margin:0 0 10px;">
+      Para PDF: <strong>Ctrl+P</strong> → <strong>Salvar como PDF</strong>.
+    </p>
+
+    <div class="page-card cover">
+      <div class="page-main">
+        ${montarBlocoCapa(dadosCapa, { numeroQuestoes: lista.length, gabarito, versaoProfessor })}
+        <div class="page-spacer" aria-hidden="true"></div>
+      </div>
+      <footer>UniCheck · capa de prova${versaoProfessor ? ' (versão professor)' : ''} · ${subTitulo}</footer>
+    </div>
+
+    <div class="page-card quebra">
+      <div class="page-main">
+        <header>
+          <div class="logo-wrap">
+            <img src="${getLogoDataUrl()}" alt="UniCheck" />
+          </div>
+          <div class="brand">
+            <span class="tag">${versaoProfessor ? 'Versão do professor' : 'Caderno de questões'}</span>
+            <h1>${escapeHtml(p?.titulo || 'Prova')}</h1>
+            <p>${subTitulo}${dadosCapa.dataTexto ? ` · ${escapeHtml(dadosCapa.dataTexto)}` : ''}</p>
+          </div>
+        </header>
+        ${montarBlocoQuestoes(lista, versaoProfessor)}
+      </div>
+      <footer>UniCheck · ${subTitulo}${versaoProfessor ? ' · gabarito do professor' : ''}</footer>
     </div>
   </div>
 </body>
@@ -516,7 +780,11 @@ function formatarDataProvaCapa(dt) {
 
 module.exports = {
     montarHtmlCapaProva,
+    montarHtmlProvaCompleta,
     formatarDataProvaCapa,
     escapeHtml,
     getLogoDataUrl,
+    ALTURAS_IMAGEM,
+    normalizarAlturaImagem,
+    normalizarImagemSrc,
 };

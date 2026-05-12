@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
@@ -14,6 +14,13 @@ export default function GerenciarTurmas({ onBack }) {
   const [numSemestres, setNumSemestres] = useState(1);
   const [editandoId, setEditandoId] = useState(null);
   const [grupoAberto, setGrupoAberto] = useState(null); // <--- PARA EXPANDIR A LISTA
+  const scrollRef = useRef(null);
+
+  const irAoTopo = () => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  };
 
   useEffect(() => { carregarDados(); }, []);
 
@@ -99,7 +106,7 @@ const salvarTurmas = async () => {
         <View style={{width: 30}} />
       </View>
 
-      <ScrollView style={styles.content}>
+      <ScrollView ref={scrollRef} style={styles.content}>
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{editandoId ? 'Editar Turma' : 'Gerar Novas Turmas'}</Text>
           
@@ -170,6 +177,7 @@ const salvarTurmas = async () => {
                     // --- IMPORTANTE: Guardar os valores originais aqui ---
                     setNomeAntigoSalvo(nomeB);
                     setPeriodoOriginal(turno);
+                    irAoTopo();
                   }}
                   style={{marginRight: 15}}
                 >

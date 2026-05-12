@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
@@ -20,6 +20,13 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
   
   // Estado para controle de Edição
   const [editandoId, setEditandoId] = useState(null);
+  const scrollRef = useRef(null);
+
+  const irAoTopo = () => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  };
 
   useEffect(() => {
     // 1. Carrega a lista de usuários e turmas do banco
@@ -62,7 +69,7 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
     setIdTurma(u.id_turma || null);
     setTurmasProfessor(u.turmas_vinc || []);
     setEmail(u.email || '');
-    // Opcional: Adicionar um ScrollToTop aqui se necessário
+    irAoTopo();
   };
 
   const cancelarEdicao = () => {
@@ -163,7 +170,7 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
         <View style={{width: 30}} />
       </View>
 
-      <ScrollView style={styles.content}>
+      <ScrollView ref={scrollRef} style={styles.content}>
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{editandoId ? "Editar Usuário" : "Novo Cadastro"}</Text>
           <TextInput style={styles.input} placeholder="Nome Completo" value={nome} onChangeText={setNome} />

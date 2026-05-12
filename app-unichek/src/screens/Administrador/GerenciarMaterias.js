@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
@@ -16,6 +16,13 @@ export default function GerenciarMaterias({ onBack }) {
 
   const [mostrarProfs, setMostrarProfs] = useState(false);
   const [mostrarTurmas, setMostrarTurmas] = useState(false);
+  const scrollRef = useRef(null);
+
+  const irAoTopo = () => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  };
 
   useEffect(() => { carregarDados(); }, []);
 
@@ -51,6 +58,7 @@ export default function GerenciarMaterias({ onBack }) {
     setTurmasSelecionadas(m.turmas_ids || []);
     setMostrarProfs(true);
     setMostrarTurmas(true);
+    irAoTopo();
   };
 
   const cancelarEdicao = () => {
@@ -113,7 +121,7 @@ export default function GerenciarMaterias({ onBack }) {
         <View style={{width: 30}} />
       </View>
 
-      <ScrollView style={styles.content}>
+      <ScrollView ref={scrollRef} style={styles.content}>
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{editandoId ? "Editar Grade" : "Nova Grade"}</Text>
           <TextInput style={styles.input} placeholder="Nome da Matéria" value={nomeMateria} onChangeText={setNomeMateria} />

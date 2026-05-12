@@ -11,22 +11,37 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
 
 const TABS_CONFIG = [
-  { key: 'enunciado', label: 'Enunciado', sub: 'comando da questão', icon: 'text-box-outline' },
+  { key: 'enunciado', label: 'Enunciado', sub: 'comando + imagem', icon: 'text-box-outline' },
   { key: 'alternativas', label: 'Alternativas', sub: 'textos A a E', icon: 'format-list-bulleted' },
   { key: 'gabarito', label: 'Gabarito', sub: 'qual é a correta', icon: 'check-decagram-outline' },
 ];
+
+const ALTURAS_IMAGEM = [
+  { key: 'pequena', label: 'Pequena', subtitulo: 'até 90px', altura: 90 },
+  { key: 'media', label: 'Média', subtitulo: 'até 160px', altura: 160 },
+  { key: 'grande', label: 'Grande', subtitulo: 'até 240px', altura: 240 },
+];
+
+function alturaParaPx(chave) {
+  const item = ALTURAS_IMAGEM.find((a) => a.key === chave);
+  return item ? item.altura : 160;
+}
 
 const criarQuestaoEmBranco = () => ({
   enunciado: '',
   alternativas: { A: '', B: '', C: '', D: '', E: '' },
   alternativa_correta: 'A',
+  imagem: null,
+  imagem_altura: 'media',
 });
 
 function numId(v) {
@@ -138,6 +153,46 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
 
   const setGabarito = (letra) => setQuestao((q) => ({ ...q, alternativa_correta: letra }));
 
+  const setAlturaImagem = (chave) =>
+    setQuestao((q) => ({ ...q, imagem_altura: chave }));
+
+  const removerImagem = () => setQuestao((q) => ({ ...q, imagem: null }));
+
+  const escolherImagem = useCallback(async () => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permissão necessária', 'Habilite o acesso à galeria para anexar uma imagem à questão.');
+        return;
+      }
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.5,
+        base64: true,
+        allowsEditing: false,
+      });
+      if (r.canceled || !r.assets?.[0]) return;
+      const a = r.assets[0];
+      const mime = a.mimeType || 'image/jpeg';
+      const b64 = a.base64;
+      if (!b64) {
+        Alert.alert('Erro', 'Não foi possível ler a imagem escolhida.');
+        return;
+      }
+      const dataUrl = `data:${mime};base64,${b64}`;
+      if (dataUrl.length > 1_400_000) {
+        Alert.alert(
+          'Imagem grande demais',
+          'Escolha uma imagem com resolução menor (até cerca de 1 MB em base64).',
+        );
+        return;
+      }
+      setQuestao((q) => ({ ...q, imagem: dataUrl }));
+    } catch (e) {
+      Alert.alert('Erro', e?.message || 'Falha ao abrir a galeria.');
+    }
+  }, []);
+
   const irProximaEtapa = () => {
     if (!(questao.enunciado || '').trim()) {
       Alert.alert('Enunciado', 'Digite o comando ou enunciado da questão.');
@@ -190,6 +245,8 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
                 acc[L] = (questao.alternativas[L] || '').trim();
                 return acc;
               }, {}),
+              imagem: questao.imagem || null,
+              imagem_altura: questao.imagem ? (questao.imagem_altura || 'media') : null,
             },
           ],
         }),
@@ -230,6 +287,7 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
 
   const renderPainelEtapa = () => {
     if (editorTab === 'enunciado') {
+      const alturaPx = alturaParaPx(questao.imagem_altura);
       return (
         <>
           <Text style={styles.etapaTitulo}>1 — Elabore o enunciado</Text>
@@ -246,6 +304,61 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
             value={questao.enunciado}
             onChangeText={setEnunciado}
           />
+
+          <View style={styles.imgBlocoTituloLinha}>
+            <MaterialCommunityIcons name="image-outline" size={18} color={blueTheme.secondary} />
+            <Text style={styles.imgBlocoTitulo}>Imagem da questão (opcional)</Text>
+          </View>
+          <Text style={styles.imgBlocoAjuda}>
+            Anexe uma figura ou esquema. Escolha o tamanho de exibição para que a imagem não fique enorme.
+          </Text>
+
+          {questao.imagem ? (
+            <View style={styles.imgPreviewWrap}>
+              <Image
+                source={{ uri: questao.imagem }}
+                style={[styles.imgPreview, { height: alturaPx }]}
+                resizeMode="contain"
+              />
+              <View style={styles.imgPreviewActions}>
+                <TouchableOpacity style={styles.imgBtnTrocar} onPress={escolherImagem}>
+                  <MaterialCommunityIcons name="image-edit-outline" size={18} color="#1A237E" />
+                  <Text style={styles.imgBtnTrocarTxt}>Trocar</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.imgBtnRemover} onPress={removerImagem}>
+                  <MaterialCommunityIcons name="trash-can-outline" size={18} color="#c62828" />
+                  <Text style={styles.imgBtnRemoverTxt}>Remover</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <TouchableOpacity style={styles.imgBtnSelecionar} onPress={escolherImagem}>
+              <MaterialCommunityIcons name="image-plus" size={22} color="#3949AB" />
+              <Text style={styles.imgBtnSelecionarTxt}>Adicionar imagem da galeria</Text>
+            </TouchableOpacity>
+          )}
+
+          <Text style={styles.alturaLabel}>Tamanho de exibição</Text>
+          <View style={styles.alturaRow}>
+            {ALTURAS_IMAGEM.map((a) => {
+              const sel = questao.imagem_altura === a.key;
+              return (
+                <TouchableOpacity
+                  key={a.key}
+                  style={[styles.alturaChip, sel && styles.alturaChipSel]}
+                  onPress={() => setAlturaImagem(a.key)}
+                  activeOpacity={0.85}
+                  disabled={!questao.imagem}
+                >
+                  <Text style={[styles.alturaChipTit, sel && styles.alturaChipTitSel, !questao.imagem && styles.alturaChipDis]}>
+                    {a.label}
+                  </Text>
+                  <Text style={[styles.alturaChipSub, !questao.imagem && styles.alturaChipDis]}>{a.subtitulo}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
           <TouchableOpacity style={styles.btnOutline} onPress={irProximaEtapa}>
             <Text style={styles.btnOutlineTxt}>Continuar para alternativas</Text>
             <MaterialCommunityIcons name="chevron-right" size={22} color={blueTheme.secondary} />
@@ -672,4 +785,76 @@ const styles = StyleSheet.create({
   primaryBtnDisabled: { opacity: 0.65 },
   primaryBtnTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
   muted: { color: '#888' },
+
+  imgBlocoTituloLinha: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    marginBottom: 4,
+  },
+  imgBlocoTitulo: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#1A237E',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginLeft: 6,
+  },
+  imgBlocoAjuda: { fontSize: 12, color: '#757575', marginBottom: 10, lineHeight: 17 },
+  imgBtnSelecionar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#3949AB',
+    borderStyle: 'dashed',
+    backgroundColor: '#F5F7FF',
+    marginBottom: 12,
+  },
+  imgBtnSelecionarTxt: { color: '#3949AB', fontWeight: '600', fontSize: 14, marginLeft: 8 },
+  imgPreviewWrap: {
+    backgroundColor: '#FAFAFA',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    padding: 8,
+    marginBottom: 12,
+  },
+  imgPreview: {
+    width: '100%',
+    borderRadius: 8,
+    backgroundColor: '#FFF',
+  },
+  imgPreviewActions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  imgBtnTrocar: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 12 },
+  imgBtnTrocarTxt: { color: '#1A237E', fontWeight: '600', fontSize: 13, marginLeft: 4 },
+  imgBtnRemover: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 12 },
+  imgBtnRemoverTxt: { color: '#c62828', fontWeight: '600', fontSize: 13, marginLeft: 4 },
+  alturaLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#424242',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  alturaRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  alturaChip: {
+    flex: 1,
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    marginHorizontal: 4,
+    alignItems: 'center',
+  },
+  alturaChipSel: { borderColor: '#3949AB', borderWidth: 2, backgroundColor: '#E8EAF6' },
+  alturaChipTit: { fontSize: 13, fontWeight: '700', color: '#616161' },
+  alturaChipTitSel: { color: '#1A237E' },
+  alturaChipSub: { fontSize: 10, color: '#9E9E9E', marginTop: 2 },
+  alturaChipDis: { color: '#BDBDBD' },
 });

@@ -4,7 +4,77 @@ const cors = require('cors');
 const multer = require('multer');
 const dbConfig = require('./dbConfig');
 const { analisarLinhaBolhasDemo } = require('./omrDemo');
-const { montarHtmlCapaProva, formatarDataProvaCapa } = require('./capaProvaHtml');
+const {
+    montarHtmlCapaProva,
+    montarHtmlProvaCompleta,
+    formatarDataProvaCapa,
+    ALTURAS_IMAGEM,
+} = require('./capaProvaHtml');
+
+const ALTURAS_IMAGEM_VALIDAS = new Set(Object.keys(ALTURAS_IMAGEM));
+const TAMANHO_MAX_IMAGEM_BASE64 = 1_400_000;
+
+const _colunaImagemCache = new Map();
+
+/**
+ * Devolve um trecho SQL para a SELECT que inclui as colunas `imagem` e `imagem_altura`,
+ * substituindo por NULL se a coluna ainda não existir na tabela (compatibilidade com
+ * bases ainda sem a migração).
+ */
+function colunaImagemSelect(tabela) {
+    if (_colunaImagemCache.has(tabela)) return _colunaImagemCache.get(tabela);
+    return _colunaImagemCache.get(tabela) || `imagem, imagem_altura`;
+}
+
+async function preCalcularDisponibilidadeImagem(pool) {
+    const tabelas = ['Questoes_Prova', 'Questoes_Banco'];
+    for (const t of tabelas) {
+        try {
+            const r = await pool.request().query(
+                `SELECT COL_LENGTH('dbo.${t}', 'imagem') AS img, COL_LENGTH('dbo.${t}', 'imagem_altura') AS alt`,
+            );
+            const row = r.recordset[0] || {};
+            const ok = row.img != null && row.alt != null;
+            const sqlSel = ok
+                ? 'imagem, imagem_altura'
+                : "CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura";
+            _colunaImagemCache.set(t, sqlSel);
+        } catch {
+            _colunaImagemCache.set(t, "CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura");
+        }
+    }
+}
+
+function tabelaTemImagem(tabela) {
+    const v = _colunaImagemCache.get(tabela);
+    return Boolean(v && v.trim().startsWith('imagem'));
+}
+
+let _imagemPreCalcRodou = false;
+async function garantirCacheImagem(pool) {
+    if (_imagemPreCalcRodou) return;
+    _imagemPreCalcRodou = true;
+    try {
+        await preCalcularDisponibilidadeImagem(pool);
+    } catch {
+        _imagemPreCalcRodou = false;
+    }
+}
+
+function sanitizarImagemQuestao(raw, alturaRaw) {
+    if (raw == null || raw === undefined || raw === '') return { imagem: null, imagem_altura: null };
+    const s = String(raw).trim();
+    if (!s) return { imagem: null, imagem_altura: null };
+    if (s.length > TAMANHO_MAX_IMAGEM_BASE64) {
+        return { erro: 'A imagem está muito grande. Use uma resolução menor (limite ~1 MB em base64).' };
+    }
+    if (!/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(s) && !/^[A-Za-z0-9+/=\s]+$/.test(s)) {
+        return { erro: 'Formato de imagem inválido — envie como data URL (data:image/...;base64,...) ou base64 puro.' };
+    }
+    let altura = String(alturaRaw || '').trim().toLowerCase();
+    if (!ALTURAS_IMAGEM_VALIDAS.has(altura)) altura = 'media';
+    return { imagem: s, imagem_altura: altura };
+}
 
 const uploadOmr = multer({
     storage: multer.memoryStorage(),
@@ -12,22 +82,22 @@ const uploadOmr = multer({
 });
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE'], allowedHeaders: ['Content-Type'] }));
 
 const LETRAS_QUESTAO = ['A', 'B', 'C', 'D', 'E'];
 
 /**
- * Valida o payload de questões objetivas (enunciado, A–E, gabarito).
+ * Valida o payload de questões objetivas (enunciado, A–E, gabarito, imagem opcional).
  * @param {unknown} questoes
- * @returns {{ ok: false, status: number, message: string } | { ok: true, lista: { enunciado: string, alternativa_correta: string, opcoes: { A: string, B: string, C: string, D: string, E: string } }[] }}
+ * @returns {{ ok: false, status: number, message: string } | { ok: true, lista: { enunciado: string, alternativa_correta: string, opcoes: { A: string, B: string, C: string, D: string, E: string }, imagem: string|null, imagem_altura: string|null }[] }}
  */
 function sanitizarListaQuestoesObjetivas(questoes) {
     const letras = new Set(LETRAS_QUESTAO);
     if (!Array.isArray(questoes) || questoes.length === 0) {
         return { ok: false, status: 400, message: 'Inclua ao menos uma questão.' };
     }
-    /** @type {{ enunciado: string, alternativa_correta: string, opcoes: { A: string, B: string, C: string, D: string, E: string } }[]} */
     const listaSanitizada = [];
     for (let i = 0; i < questoes.length; i++) {
         const q = questoes[i];
@@ -51,7 +121,17 @@ function sanitizarListaQuestoesObjetivas(questoes) {
         if (faltando.length) {
             return { ok: false, status: 400, message: `Questão ${i + 1}: preencha o texto das cinco alternativas (faltando conteúdo).` };
         }
-        listaSanitizada.push({ enunciado: enun, alternativa_correta: alt, opcoes });
+        const img = sanitizarImagemQuestao(q?.imagem, q?.imagem_altura);
+        if (img.erro) {
+            return { ok: false, status: 400, message: `Questão ${i + 1}: ${img.erro}` };
+        }
+        listaSanitizada.push({
+            enunciado: enun,
+            alternativa_correta: alt,
+            opcoes,
+            imagem: img.imagem,
+            imagem_altura: img.imagem_altura,
+        });
     }
     return { ok: true, lista: listaSanitizada };
 }
@@ -95,6 +175,8 @@ function serializarQuestoesProvaLista(rows) {
         opcao_d: String(q.opcao_d ?? ''),
         opcao_e: String(q.opcao_e ?? ''),
         alternativa_correta: normalizarGabaritoChar(q.alternativa_correta),
+        imagem: q.imagem != null && q.imagem !== undefined ? String(q.imagem) : null,
+        imagem_altura: q.imagem_altura != null && q.imagem_altura !== undefined ? String(q.imagem_altura) : null,
     }));
 }
 
@@ -452,6 +534,7 @@ app.get('/professor/:id/provas/:idProva', async (req, res) => {
     }
     try {
         let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
         const cab = await pool.request().input('pid', sql.Int, idProfessor).input('idp', sql.Int, idProva).query(`
             SELECT p.id, p.titulo, p.dt_criacao, p.id_materia, p.id_turma,
                    m.nome_materia, t.nome_turma, t.periodo AS turno_turma
@@ -464,7 +547,8 @@ app.get('/professor/:id/provas/:idProva', async (req, res) => {
             return res.status(404).json({ success: false, message: 'Prova não encontrada ou não pertence a você.' });
         }
         const qs = await pool.request().input('idp', sql.Int, idProva).query(`
-            SELECT ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta
+            SELECT ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta,
+                   ${colunaImagemSelect('Questoes_Prova')}
             FROM Questoes_Prova
             WHERE id_prova = @idp
             ORDER BY ordem ASC
@@ -486,10 +570,13 @@ app.get('/professor/:id/provas/:idProva', async (req, res) => {
     }
 });
 
-/** Capa OMR (folha de respostas) com matéria, data, professor e título preenchidos a partir da prova. */
+/** Capa OMR (folha de respostas) com matéria, data, professor e título preenchidos a partir da prova.
+ *  Aceita ?versao=professor para retornar a capa com as bolhas do gabarito já preenchidas.
+ */
 app.get('/professor/:pid/provas/:idProva/capa', async (req, res) => {
     const idP = parseInt(req.params.pid, 10);
     const idProva = parseInt(req.params.idProva, 10);
+    const versaoProfessor = String(req.query.versao || '').toLowerCase() === 'professor';
     if (Number.isNaN(idP) || Number.isNaN(idProva)) {
         return res.status(400).json({ success: false, message: 'IDs inválidos.' });
     }
@@ -505,13 +592,86 @@ app.get('/professor/:pid/provas/:idProva/capa', async (req, res) => {
         if (!cab.recordset.length) {
             return res.status(404).json({ success: false, message: 'Prova não encontrada ou não pertence a você.' });
         }
+        const qs = await pool.request().input('idp', sql.Int, idProva).query(`
+            SELECT alternativa_correta FROM Questoes_Prova WHERE id_prova = @idp ORDER BY ordem ASC
+        `);
+        const gabarito = qs.recordset.map((q) => normalizarGabaritoChar(q.alternativa_correta));
         const row = cab.recordset[0];
-        const html = montarHtmlCapaProva({
-            materia: row.nome_materia,
-            dataTexto: formatarDataProvaCapa(row.dt_criacao),
-            professorNome: row.nome_professor,
-            titulo: row.titulo,
-        });
+        const html = montarHtmlCapaProva(
+            {
+                materia: row.nome_materia,
+                dataTexto: formatarDataProvaCapa(row.dt_criacao),
+                professorNome: row.nome_professor,
+                titulo: row.titulo,
+            },
+            {
+                numeroQuestoes: gabarito.length || 10,
+                gabarito: versaoProfessor ? gabarito : null,
+                versaoProfessor,
+            },
+        );
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(html);
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas Provas não encontradas — execute migracao_provas.sql no servidor SQL.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** PDF combinado: capa (com gabarito preenchido na versão professor) + questões.
+ *  Retorna HTML pronto para impressão (Print.printToFileAsync no app converte em PDF).
+ *  ?versao=professor|aluno (padrão: aluno).
+ */
+app.get('/professor/:pid/provas/:idProva/pdf-completo', async (req, res) => {
+    const idP = parseInt(req.params.pid, 10);
+    const idProva = parseInt(req.params.idProva, 10);
+    const versaoProfessor = String(req.query.versao || 'aluno').toLowerCase() === 'professor';
+    if (Number.isNaN(idP) || Number.isNaN(idProva)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
+        const cab = await pool.request().input('pid', sql.Int, idP).input('idp', sql.Int, idProva).query(`
+            SELECT p.titulo, p.dt_criacao, p.id_materia, p.id_turma,
+                   m.nome_materia, t.nome_turma, t.periodo AS turno_turma,
+                   u.nome AS nome_professor
+            FROM Provas p
+            INNER JOIN Materias m ON p.id_materia = m.id
+            INNER JOIN Turmas t ON p.id_turma = t.id
+            INNER JOIN Usuarios u ON p.id_professor = u.id
+            WHERE p.id = @idp AND p.id_professor = @pid
+        `);
+        if (!cab.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Prova não encontrada ou não pertence a você.' });
+        }
+        const qs = await pool.request().input('idp', sql.Int, idProva).query(`
+            SELECT ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta,
+                   ${colunaImagemSelect('Questoes_Prova')}
+            FROM Questoes_Prova
+            WHERE id_prova = @idp
+            ORDER BY ordem ASC
+        `);
+        const questoes = serializarQuestoesProvaLista(qs.recordset);
+        const row = cab.recordset[0];
+        const html = montarHtmlProvaCompleta(
+            {
+                titulo: row.titulo,
+                nome_materia: row.nome_materia,
+                nome_turma: row.nome_turma,
+                turno_turma: row.turno_turma,
+                dt_criacao: row.dt_criacao,
+                professorNome: row.nome_professor,
+            },
+            questoes,
+            { versaoProfessor },
+        );
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.status(200).send(html);
     } catch (err) {
@@ -626,6 +786,157 @@ app.post(
     },
 );
 
+/** Resumo geral do professor (visão geral da Home).
+ *  Retorna contadores e listagem dos próximos eventos da agenda + últimas provas.
+ */
+app.get('/professor/:id/resumo', async (req, res) => {
+    const idProfessor = parseInt(req.params.id, 10);
+    if (Number.isNaN(idProfessor)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+
+        let totalProvas = 0;
+        try {
+            const r = await pool.request().input('pid', sql.Int, idProfessor).query(
+                'SELECT COUNT(*) AS n FROM Provas WHERE id_professor = @pid',
+            );
+            totalProvas = r.recordset[0]?.n ?? 0;
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        let totalQuestoesBanco = 0;
+        try {
+            const r = await pool.request().input('pid', sql.Int, idProfessor).query(
+                'SELECT COUNT(*) AS n FROM Questoes_Banco WHERE id_professor_criador = @pid',
+            );
+            totalQuestoesBanco = r.recordset[0]?.n ?? 0;
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        const tur = await pool.request().input('pid', sql.Int, idProfessor).query(
+            'SELECT COUNT(*) AS n FROM Professor_Turmas WHERE id_usuario = @pid',
+        );
+        const totalTurmas = tur.recordset[0]?.n ?? 0;
+
+        let totalMaterias = 0;
+        try {
+            const r = await pool.request().input('pid', sql.Int, idProfessor).query(
+                'SELECT COUNT(*) AS n FROM Materia_Professores WHERE id_professor = @pid',
+            );
+            totalMaterias = r.recordset[0]?.n ?? 0;
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        let ultimasProvas = [];
+        try {
+            const r = await pool.request().input('pid', sql.Int, idProfessor).query(`
+                SELECT TOP 5 p.id, p.titulo, p.dt_criacao,
+                       m.nome_materia, t.nome_turma, t.periodo AS turno_turma
+                FROM Provas p
+                INNER JOIN Materias m ON p.id_materia = m.id
+                INNER JOIN Turmas t ON p.id_turma = t.id
+                WHERE p.id_professor = @pid
+                ORDER BY p.dt_criacao DESC
+            `);
+            ultimasProvas = r.recordset || [];
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        let proximosEventos = [];
+        try {
+            const r = await pool.request().input('pid', sql.Int, idProfessor).query(`
+                SELECT TOP 5 e.id, e.tipo, e.titulo,
+                       CONVERT(varchar(10), e.data_evento, 23) AS data_evento,
+                       e.hora, t.nome_turma, t.periodo AS turno_turma
+                FROM Agenda_Eventos e
+                INNER JOIN Turmas t ON e.id_turma = t.id
+                WHERE e.id_professor = @pid AND e.data_evento >= CAST(GETDATE() AS DATE)
+                ORDER BY e.data_evento ASC, ISNULL(e.hora, '') ASC
+            `);
+            proximosEventos = r.recordset || [];
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        res.json({
+            success: true,
+            resumo: {
+                total_provas: totalProvas,
+                total_questoes_banco: totalQuestoesBanco,
+                total_turmas: totalTurmas,
+                total_materias: totalMaterias,
+                proximos_eventos: proximosEventos,
+                ultimas_provas: ultimasProvas,
+            },
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** Resumo geral do aluno (visão geral da Home). */
+app.get('/aluno/:id/resumo', async (req, res) => {
+    const idAluno = parseInt(req.params.id, 10);
+    if (Number.isNaN(idAluno)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+
+        const u = await pool.request().input('uid', sql.Int, idAluno).query(`
+            SELECT u.id, u.nome, u.id_turma, t.nome_turma, t.periodo AS turno_turma
+            FROM Usuarios u LEFT JOIN Turmas t ON u.id_turma = t.id
+            WHERE u.id = @uid AND LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
+        `);
+        if (!u.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Aluno não encontrado.' });
+        }
+        const aluno = u.recordset[0];
+
+        let proximosEventos = [];
+        let totalProvasFuturas = 0;
+        if (aluno.id_turma) {
+            try {
+                const r = await pool.request().input('tid', sql.Int, aluno.id_turma).query(`
+                    SELECT TOP 5 e.id, e.tipo, e.titulo,
+                           CONVERT(varchar(10), e.data_evento, 23) AS data_evento,
+                           e.hora
+                    FROM Agenda_Eventos e
+                    WHERE e.id_turma = @tid AND e.data_evento >= CAST(GETDATE() AS DATE)
+                    ORDER BY e.data_evento ASC, ISNULL(e.hora, '') ASC
+                `);
+                proximosEventos = r.recordset || [];
+                const c = await pool.request().input('tid', sql.Int, aluno.id_turma).query(`
+                    SELECT COUNT(*) AS n FROM Agenda_Eventos
+                    WHERE id_turma = @tid AND tipo = 'prova' AND data_evento >= CAST(GETDATE() AS DATE)
+                `);
+                totalProvasFuturas = c.recordset[0]?.n ?? 0;
+            } catch (e) {
+                if (!/invalid object name/i.test(e.message || '')) throw e;
+            }
+        }
+
+        res.json({
+            success: true,
+            resumo: {
+                turma: aluno.nome_turma || null,
+                turno_turma: aluno.turno_turma || null,
+                total_eventos_futuros: proximosEventos.length,
+                total_provas_futuras: totalProvasFuturas,
+                proximos_eventos: proximosEventos,
+            },
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 app.get('/professor/:id/provas', async (req, res) => {
     const idProfessor = parseInt(req.params.id, 10);
     if (Number.isNaN(idProfessor)) {
@@ -679,6 +990,8 @@ app.post('/professor/provas', async (req, res) => {
 
     try {
         let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
+        const temImg = tabelaTemImagem('Questoes_Prova');
 
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
@@ -722,7 +1035,7 @@ app.post('/professor/provas', async (req, res) => {
             for (let i = 0; i < listaSanitizada.length; i++) {
                 const qi = listaSanitizada[i];
                 const op = qi.opcoes;
-                await new sql.Request(transaction)
+                const reqIns = new sql.Request(transaction)
                     .input('idp', sql.Int, idProva)
                     .input('ord', sql.Int, i + 1)
                     .input('enu', sql.NVarChar(1000), qi.enunciado)
@@ -731,11 +1044,20 @@ app.post('/professor/provas', async (req, res) => {
                     .input('oc', sql.NVarChar(500), op.C.slice(0, 500))
                     .input('od', sql.NVarChar(500), op.D.slice(0, 500))
                     .input('oe', sql.NVarChar(500), op.E.slice(0, 500))
-                    .input('alt', sql.Char(1), qi.alternativa_correta)
-                    .query(`
+                    .input('alt', sql.Char(1), qi.alternativa_correta);
+                if (temImg) {
+                    reqIns.input('img', sql.NVarChar(sql.MAX), qi.imagem);
+                    reqIns.input('imgalt', sql.NVarChar(20), qi.imagem_altura);
+                    await reqIns.query(`
+                        INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta, imagem, imagem_altura)
+                        VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt, @img, @imgalt)
+                    `);
+                } else {
+                    await reqIns.query(`
                         INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
                         VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt)
                     `);
+                }
             }
             await transaction.commit();
             res.status(201).json({
@@ -778,6 +1100,7 @@ app.get('/professor/:id/banco-questoes', async (req, res) => {
     }
     try {
         let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfessor)
             .input('m', sql.Int, idMateria)
@@ -785,9 +1108,13 @@ app.get('/professor/:id/banco-questoes', async (req, res) => {
         if (!vProfMat.recordset.length) {
             return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
         }
+        const colImgQb = tabelaTemImagem('Questoes_Banco')
+            ? 'qb.imagem, qb.imagem_altura'
+            : 'CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura';
         const result = await pool.request().input('m', sql.Int, idMateria).query(`
             SELECT TOP (500) qb.id, qb.id_materia, qb.id_professor_criador, qb.enunciado,
                    qb.opcao_a, qb.opcao_b, qb.opcao_c, qb.opcao_d, qb.opcao_e, qb.alternativa_correta, qb.dt_criacao,
+                   ${colImgQb},
                    u.nome AS nome_criador
             FROM Questoes_Banco qb
             INNER JOIN Usuarios u ON qb.id_professor_criador = u.id
@@ -828,6 +1155,8 @@ app.post('/professor/banco-questoes', async (req, res) => {
 
     try {
         let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
+        const temImg = tabelaTemImagem('Questoes_Banco');
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
             .input('m', sql.Int, idMatNum)
@@ -842,7 +1171,7 @@ app.post('/professor/banco-questoes', async (req, res) => {
             for (let i = 0; i < listaSanitizada.length; i++) {
                 const qi = listaSanitizada[i];
                 const op = qi.opcoes;
-                await new sql.Request(transaction)
+                const reqIns = new sql.Request(transaction)
                     .input('mat', sql.Int, idMatNum)
                     .input('prof', sql.Int, idProfNum)
                     .input('enu', sql.NVarChar(1000), qi.enunciado)
@@ -851,11 +1180,20 @@ app.post('/professor/banco-questoes', async (req, res) => {
                     .input('oc', sql.NVarChar(500), op.C.slice(0, 500))
                     .input('od', sql.NVarChar(500), op.D.slice(0, 500))
                     .input('oe', sql.NVarChar(500), op.E.slice(0, 500))
-                    .input('alt', sql.Char(1), qi.alternativa_correta)
-                    .query(`
+                    .input('alt', sql.Char(1), qi.alternativa_correta);
+                if (temImg) {
+                    reqIns.input('img', sql.NVarChar(sql.MAX), qi.imagem);
+                    reqIns.input('imgalt', sql.NVarChar(20), qi.imagem_altura);
+                    await reqIns.query(`
+                        INSERT INTO Questoes_Banco (id_materia, id_professor_criador, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta, imagem, imagem_altura)
+                        VALUES (@mat, @prof, @enu, @oa, @ob, @oc, @od, @oe, @alt, @img, @imgalt)
+                    `);
+                } else {
+                    await reqIns.query(`
                         INSERT INTO Questoes_Banco (id_materia, id_professor_criador, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
                         VALUES (@mat, @prof, @enu, @oa, @ob, @oc, @od, @oe, @alt)
                     `);
+                }
             }
             await transaction.commit();
             res.status(201).json({
@@ -895,6 +1233,9 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
 
     try {
         let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
+        const temImgBanco = tabelaTemImagem('Questoes_Banco');
+        const temImgProva = tabelaTemImagem('Questoes_Prova');
 
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
@@ -931,8 +1272,11 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
             });
         }
 
+        const colSelect = temImgBanco
+            ? 'enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta, imagem, imagem_altura'
+            : 'enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta, CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura';
         const sorteadas = await pool.request().input('m', sql.Int, idMatNum).input('q', sql.Int, qtd).query(`
-            SELECT TOP (@q) enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta
+            SELECT TOP (@q) ${colSelect}
             FROM Questoes_Banco
             WHERE id_materia = @m
             ORDER BY NEWID()
@@ -959,7 +1303,7 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
 
             for (let i = 0; i < linhas.length; i++) {
                 const row = linhas[i];
-                await new sql.Request(transaction)
+                const reqIns = new sql.Request(transaction)
                     .input('idp', sql.Int, idProva)
                     .input('ord', sql.Int, i + 1)
                     .input('enu', sql.NVarChar(1000), row.enunciado)
@@ -968,11 +1312,20 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
                     .input('oc', sql.NVarChar(500), String(row.opcao_c).slice(0, 500))
                     .input('od', sql.NVarChar(500), String(row.opcao_d).slice(0, 500))
                     .input('oe', sql.NVarChar(500), String(row.opcao_e).slice(0, 500))
-                    .input('alt', sql.Char(1), String(row.alternativa_correta).trim().charAt(0))
-                    .query(`
+                    .input('alt', sql.Char(1), String(row.alternativa_correta).trim().charAt(0));
+                if (temImgProva) {
+                    reqIns.input('img', sql.NVarChar(sql.MAX), row.imagem || null);
+                    reqIns.input('imgalt', sql.NVarChar(20), row.imagem_altura || null);
+                    await reqIns.query(`
+                        INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta, imagem, imagem_altura)
+                        VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt, @img, @imgalt)
+                    `);
+                } else {
+                    await reqIns.query(`
                         INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
                         VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt)
                     `);
+                }
             }
             await transaction.commit();
             res.status(201).json({

@@ -1,49 +1,104 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, StatusBar } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  StatusBar,
+  ActivityIndicator,
+  RefreshControl,
+} from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { getApiUrl } from '../../config/api';
 import CriarProvaProfessor from './CriarProvaProfessor';
 import BancoQuestoesProfessor from './BancoQuestoesProfessor';
 import CorrigirProvaProfessor from './CorrigirProvaProfessor';
 import CalendarioAcademico from '../CalendarioAcademico';
 
+const TIPO_INFO = {
+  prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
+  trabalho: { icone: 'file-document-edit-outline', cor: '#1565C0', label: 'Trabalho' },
+  atividade: { icone: 'pencil-outline', cor: '#6A1B9A', label: 'Atividade' },
+  evento: { icone: 'calendar-star', cor: '#2E7D32', label: 'Evento' },
+  outro: { icone: 'bookmark-outline', cor: '#455A64', label: 'Outro' },
+};
+
+function formatarDataCurta(yyyyMmDd) {
+  if (!yyyyMmDd || typeof yyyyMmDd !== 'string') return '';
+  const [a, m, d] = yyyyMmDd.split('-');
+  if (!a || !m || !d) return yyyyMmDd;
+  return `${d}/${m}`;
+}
+
+function diasAteEvento(yyyyMmDd) {
+  if (!yyyyMmDd) return null;
+  const [a, m, d] = yyyyMmDd.split('-').map((x) => parseInt(x, 10));
+  if (!a || !m || !d) return null;
+  const alvo = new Date(a, m - 1, d);
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+  const diffMs = alvo.getTime() - hoje.getTime();
+  return Math.round(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function rotuloDias(dias) {
+  if (dias === null || Number.isNaN(dias)) return '';
+  if (dias === 0) return 'Hoje';
+  if (dias === 1) return 'Amanhã';
+  if (dias < 0) return `${Math.abs(dias)}d atrás`;
+  return `em ${dias}d`;
+}
+
 export default function HomeProfessor({ user, onLogout }) {
-  // Tema Azul para o Professor
   const blueTheme = {
-    primary: '#1A237E', // Azul Marinho escuro
-    secondary: '#3949AB', // Azul vibrante
-    background: '#E8EAF6', // Azul bem clarinho
+    primary: '#1A237E',
+    secondary: '#3949AB',
+    background: '#E8EAF6',
     card: '#FFFFFF',
   };
 
   const [subtela, setSubtela] = useState('home');
+  const [resumo, setResumo] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const carregarResumo = useCallback(async (silencioso = false) => {
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
+    if (!silencioso) setLoading(true);
+    try {
+      const apiUrl = await getApiUrl();
+      const r = await fetch(`${apiUrl}/professor/${user.id}/resumo`);
+      const data = await r.json();
+      if (data?.success && data.resumo) setResumo(data.resumo);
+    } catch (err) {
+      console.log('Falha ao carregar resumo do professor:', err.message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    carregarResumo();
+  }, [carregarResumo]);
+
+  useEffect(() => {
+    if (subtela === 'home') carregarResumo(true);
+  }, [subtela, carregarResumo]);
 
   if (subtela === 'criarProva') {
-    return (
-      <CriarProvaProfessor
-        user={user}
-        onBack={() => setSubtela('home')}
-      />
-    );
+    return <CriarProvaProfessor user={user} onBack={() => setSubtela('home')} />;
   }
-
   if (subtela === 'bancoQuestoes') {
-    return (
-      <BancoQuestoesProfessor
-        user={user}
-        onBack={() => setSubtela('home')}
-      />
-    );
+    return <BancoQuestoesProfessor user={user} onBack={() => setSubtela('home')} />;
   }
-
   if (subtela === 'corrigirProva') {
-    return (
-      <CorrigirProvaProfessor
-        user={user}
-        onBack={() => setSubtela('home')}
-      />
-    );
+    return <CorrigirProvaProfessor user={user} onBack={() => setSubtela('home')} />;
   }
-
   if (subtela === 'calendario') {
     return (
       <CalendarioAcademico
@@ -55,25 +110,139 @@ export default function HomeProfessor({ user, onLogout }) {
     );
   }
 
+  const totais = {
+    provas: resumo?.total_provas ?? 0,
+    questoes: resumo?.total_questoes_banco ?? 0,
+    turmas: resumo?.total_turmas ?? 0,
+    materias: resumo?.total_materias ?? 0,
+  };
+  const proximos = resumo?.proximos_eventos || [];
+  const ultimas = resumo?.ultimas_provas || [];
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
-      
-      {/* HEADER PROFESSOR */}
+
       <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.welcomeText}>Bem-vindo, Professor(a)</Text>
-          <Text style={styles.userName}>{user?.nome || 'Docente'}</Text>
+          <Text style={styles.userName} numberOfLines={1}>
+            {user?.nome || 'Docente'}
+          </Text>
         </View>
         <TouchableOpacity onPress={onLogout} style={styles.logoutBtn}>
           <MaterialCommunityIcons name="logout" size={24} color="#FFF" />
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={styles.menuContainer}>
-        <Text style={styles.sectionTitle}>Gestão Acadêmica</Text>
+      <ScrollView
+        contentContainerStyle={styles.menuContainer}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              carregarResumo(true);
+            }}
+            colors={[blueTheme.primary]}
+            tintColor={blueTheme.primary}
+          />
+        }
+      >
+        <Text style={styles.sectionTitle}>Visão geral</Text>
 
-        {/* BOX: CORRIGIR PROVA */}
+        {loading && !resumo ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator color={blueTheme.primary} />
+          </View>
+        ) : (
+          <>
+            <View style={styles.statsRow}>
+              <View style={[styles.statCard, { borderLeftColor: blueTheme.secondary }]}>
+                <MaterialCommunityIcons name="file-document-multiple-outline" size={22} color={blueTheme.secondary} />
+                <Text style={styles.statNumber}>{totais.provas}</Text>
+                <Text style={styles.statLabel}>Provas criadas</Text>
+              </View>
+              <View style={[styles.statCard, { borderLeftColor: '#5C6BC0' }]}>
+                <MaterialCommunityIcons name="database-outline" size={22} color="#5C6BC0" />
+                <Text style={styles.statNumber}>{totais.questoes}</Text>
+                <Text style={styles.statLabel}>Questões no banco</Text>
+              </View>
+            </View>
+            <View style={styles.statsRow}>
+              <View style={[styles.statCard, { borderLeftColor: '#7E57C2' }]}>
+                <MaterialCommunityIcons name="account-group-outline" size={22} color="#7E57C2" />
+                <Text style={styles.statNumber}>{totais.turmas}</Text>
+                <Text style={styles.statLabel}>Turmas atribuídas</Text>
+              </View>
+              <View style={[styles.statCard, { borderLeftColor: '#26A69A' }]}>
+                <MaterialCommunityIcons name="book-open-variant" size={22} color="#26A69A" />
+                <Text style={styles.statNumber}>{totais.materias}</Text>
+                <Text style={styles.statLabel}>Matérias</Text>
+              </View>
+            </View>
+
+            <View style={styles.panel}>
+              <View style={styles.panelHeader}>
+                <MaterialCommunityIcons name="calendar-check-outline" size={18} color={blueTheme.primary} />
+                <Text style={styles.panelTitle}>Próximos compromissos</Text>
+                <TouchableOpacity onPress={() => setSubtela('calendario')}>
+                  <Text style={[styles.panelLink, { color: blueTheme.secondary }]}>Ver agenda</Text>
+                </TouchableOpacity>
+              </View>
+              {proximos.length === 0 ? (
+                <Text style={styles.emptyText}>Nenhum compromisso futuro lançado.</Text>
+              ) : (
+                proximos.map((ev) => {
+                  const info = TIPO_INFO[ev.tipo] || TIPO_INFO.outro;
+                  const dias = diasAteEvento(ev.data_evento);
+                  return (
+                    <View key={ev.id} style={styles.eventoLinha}>
+                      <View style={[styles.eventoIconBox, { backgroundColor: `${info.cor}1A` }]}>
+                        <MaterialCommunityIcons name={info.icone} size={20} color={info.cor} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.eventoTitulo} numberOfLines={1}>{ev.titulo}</Text>
+                        <Text style={styles.eventoSubtitulo} numberOfLines={1}>
+                          {info.label} • {ev.nome_turma || 'Turma'}{ev.hora ? ` • ${ev.hora}` : ''}
+                        </Text>
+                      </View>
+                      <View style={styles.eventoData}>
+                        <Text style={[styles.eventoDataNum, { color: info.cor }]}>{formatarDataCurta(ev.data_evento)}</Text>
+                        <Text style={styles.eventoDataDias}>{rotuloDias(dias)}</Text>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+
+            <View style={styles.panel}>
+              <View style={styles.panelHeader}>
+                <MaterialCommunityIcons name="history" size={18} color={blueTheme.primary} />
+                <Text style={styles.panelTitle}>Últimas provas criadas</Text>
+              </View>
+              {ultimas.length === 0 ? (
+                <Text style={styles.emptyText}>Você ainda não criou provas.</Text>
+              ) : (
+                ultimas.map((p) => (
+                  <View key={p.id} style={styles.provaLinha}>
+                    <MaterialCommunityIcons name="file-document-outline" size={18} color={blueTheme.secondary} />
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text style={styles.provaTitulo} numberOfLines={1}>{p.titulo}</Text>
+                      <Text style={styles.provaSubtitulo} numberOfLines={1}>
+                        {(p.nome_materia || 'Matéria')} • {(p.nome_turma || 'Turma')}
+                      </Text>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          </>
+        )}
+
+        <Text style={[styles.sectionTitle, { marginTop: 10 }]}>Gestão Acadêmica</Text>
+
         <TouchableOpacity style={styles.card} onPress={() => setSubtela('calendario')}>
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="calendar-month-outline" size={32} color={blueTheme.secondary} />
@@ -85,10 +254,7 @@ export default function HomeProfessor({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        <TouchableOpacity 
-          style={styles.card} 
-          onPress={() => setSubtela('corrigirProva')}
-        >
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('corrigirProva')}>
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="clipboard-check-outline" size={32} color={blueTheme.secondary} />
           </View>
@@ -99,11 +265,7 @@ export default function HomeProfessor({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        {/* BOX: ELABORAR PROVA */}
-        <TouchableOpacity 
-          style={styles.card}
-          onPress={() => setSubtela('criarProva')}
-        >
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('criarProva')}>
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="file-plus-outline" size={32} color={blueTheme.secondary} />
           </View>
@@ -114,11 +276,7 @@ export default function HomeProfessor({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        {/* BOX: BANCO DE QUESTÕES */}
-        <TouchableOpacity 
-          style={styles.card}
-          onPress={() => setSubtela('bancoQuestoes')}
-        >
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('bancoQuestoes')}>
           <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
             <MaterialCommunityIcons name="database-edit-outline" size={32} color={blueTheme.secondary} />
           </View>
@@ -128,7 +286,6 @@ export default function HomeProfessor({ user, onLogout }) {
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
-
       </ScrollView>
     </View>
   );
@@ -150,10 +307,59 @@ const styles = StyleSheet.create({
   welcomeText: { color: '#FFF', fontSize: 14, opacity: 0.8 },
   userName: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   logoutBtn: { backgroundColor: 'rgba(255,255,255,0.15)', padding: 10, borderRadius: 12 },
-  
-  menuContainer: { padding: 20 },
-  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#555', marginBottom: 15, textTransform: 'uppercase', letterSpacing: 1 },
-  
+
+  menuContainer: { padding: 20, paddingBottom: 40 },
+  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#555', marginBottom: 12, textTransform: 'uppercase', letterSpacing: 1 },
+
+  loadingBox: { paddingVertical: 30, alignItems: 'center' },
+
+  statsRow: { flexDirection: 'row', marginBottom: 12 },
+  statCard: {
+    flex: 1,
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 14,
+    marginHorizontal: 4,
+    borderLeftWidth: 4,
+    elevation: 3,
+    shadowColor: '#1A237E',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+  },
+  statNumber: { fontSize: 22, fontWeight: 'bold', color: '#1A237E', marginTop: 6 },
+  statLabel: { fontSize: 12, color: '#666', marginTop: 2 },
+
+  panel: {
+    backgroundColor: '#FFF',
+    borderRadius: 18,
+    padding: 14,
+    marginHorizontal: 4,
+    marginTop: 8,
+    marginBottom: 12,
+    elevation: 3,
+    shadowColor: '#1A237E',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+  },
+  panelHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  panelTitle: { flex: 1, marginLeft: 8, fontSize: 14, fontWeight: 'bold', color: '#1A237E' },
+  panelLink: { fontSize: 12, fontWeight: '600' },
+  emptyText: { fontSize: 13, color: '#999', fontStyle: 'italic', paddingVertical: 6 },
+
+  eventoLinha: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F0F0F5' },
+  eventoIconBox: { width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  eventoTitulo: { fontSize: 14, fontWeight: '600', color: '#222' },
+  eventoSubtitulo: { fontSize: 12, color: '#777', marginTop: 1 },
+  eventoData: { alignItems: 'flex-end', marginLeft: 8 },
+  eventoDataNum: { fontSize: 14, fontWeight: 'bold' },
+  eventoDataDias: { fontSize: 11, color: '#888', marginTop: 1 },
+
+  provaLinha: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F0F0F5' },
+  provaTitulo: { fontSize: 13, fontWeight: '600', color: '#222' },
+  provaSubtitulo: { fontSize: 11, color: '#777', marginTop: 1 },
+
   card: {
     backgroundColor: '#FFF',
     flexDirection: 'row',
@@ -167,13 +373,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 6,
   },
-  iconBox: {
-    width: 65,
-    height: 65,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  iconBox: { width: 65, height: 65, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
   cardInfo: { flex: 1, marginLeft: 15 },
   cardTitle: { fontSize: 17, fontWeight: 'bold', color: '#1A237E' },
   cardSubtitle: { fontSize: 13, color: '#666', marginTop: 4 },

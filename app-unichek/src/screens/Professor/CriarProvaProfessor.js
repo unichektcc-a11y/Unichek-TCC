@@ -13,24 +13,39 @@ import {
   Platform,
   Modal,
   Linking,
+  Image,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
 
 const TABS_CONFIG = [
-  { key: 'enunciado', label: 'Enunciado', sub: 'comando da questão', icon: 'text-box-outline' },
+  { key: 'enunciado', label: 'Enunciado', sub: 'comando + imagem', icon: 'text-box-outline' },
   { key: 'alternativas', label: 'Alternativas', sub: 'textos A a E', icon: 'format-list-bulleted' },
   { key: 'gabarito', label: 'Gabarito', sub: 'qual é a correta', icon: 'check-decagram-outline' },
 ];
+
+const ALTURAS_IMAGEM = [
+  { key: 'pequena', label: 'Pequena', subtitulo: 'até 90px', altura: 90 },
+  { key: 'media', label: 'Média', subtitulo: 'até 160px', altura: 160 },
+  { key: 'grande', label: 'Grande', subtitulo: 'até 240px', altura: 240 },
+];
+
+function alturaParaPx(chave) {
+  const item = ALTURAS_IMAGEM.find((a) => a.key === chave);
+  return item ? item.altura : 160;
+}
 
 const criarQuestaoEmBranco = () => ({
   enunciado: '',
   alternativas: { A: '', B: '', C: '', D: '', E: '' },
   alternativa_correta: 'A',
+  imagem: null,
+  imagem_altura: 'media',
 });
 
 function numId(v) {
@@ -54,77 +69,10 @@ function resumoLinha(texto, max = 80) {
   return `${t.slice(0, max)}…`;
 }
 
-function escapeHtml(s) {
-  if (s == null || s === undefined) return '';
-  const t = String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-  return t
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
-function truncarPdf(s, max) {
-  const t = String(s ?? '');
-  if (t.length <= max) return t;
-  return `${t.slice(0, max - 1)}…`;
-}
-
-function fmtDataPdf(d) {
-  if (!d) return '';
-  try {
-    return new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-  } catch {
-    return String(d);
-  }
-}
-
-function montarHtmlProvaPdf(prova, questoes) {
-  const dataFmt = prova?.dt_criacao ? fmtDataPdf(prova.dt_criacao) : '';
-  const lista = (Array.isArray(questoes) ? questoes : []).slice(0, 80);
-  const blocos = lista
-    .map((q, i) => {
-      const n = i + 1;
-      const textos = [q.opcao_a, q.opcao_b, q.opcao_c, q.opcao_d, q.opcao_e];
-      const opts = LETRAS.map((L, k) => {
-        const t = textos[k] != null ? truncarPdf(textos[k], 480) : '';
-        return `<div class="alt"><span class="letra">${L})</span> <span>${escapeHtml(t)}</span></div>`;
-      }).join('');
-      return `
-      <div class="questao">
-        <div class="qtitle">Questão ${n}</div>
-        <div class="enun">${escapeHtml(truncarPdf(q.enunciado, 900))}</div>
-        <div class="alts">${opts}</div>
-      </div>`;
-    })
-    .join('');
-  const gabarito = lista
-    .map((q, i) => {
-      const g = String(q.alternativa_correta || '').trim().charAt(0) || '—';
-      return `<span>Q${i + 1}: ${escapeHtml(g)}</span>`;
-    })
-    .join(' &nbsp;|&nbsp; ');
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"/>
-<style>
-body{font-family:sans-serif;margin:24px;color:#222;font-size:11pt;}
-h1{font-size:16pt;color:#1A237E;margin-bottom:4px;}
-.meta{color:#555;font-size:10pt;margin-bottom:20px;}
-.questao{page-break-inside:avoid;margin-bottom:22px;border-left:3px solid #3949AB;padding-left:12px;}
-.qtitle{font-weight:bold;color:#3949AB;margin-bottom:6px;}
-.enun{line-height:1.45;margin-bottom:10px;}
-.alt{margin:4px 0;line-height:1.35;}
-.letra{font-weight:bold;display:inline-block;min-width:22px;}
-.gab{margin-top:28px;padding-top:12px;border-top:1px solid #ccc;font-size:10pt;}
-.gab h2{font-size:11pt;color:#1A237E;margin-bottom:8px;}
-</style></head><body>
-<h1>${escapeHtml(prova?.titulo || 'Prova')}</h1>
-<div class="meta">${escapeHtml(prova?.nome_materia || '')} · ${escapeHtml(prova?.nome_turma || '')} (${escapeHtml(
-    prova?.turno_turma || '',
-  )})${dataFmt ? ` · ${escapeHtml(dataFmt)}` : ''}</div>
-${blocos}
-<div class="gab"><h2>Gabarito (professor)</h2><div>${gabarito || '—'}</div></div>
-</body></html>`;
+function resumoOpcaoPreview(texto, max = 220) {
+  const t = String(texto || '').trim().replace(/\s+/g, ' ');
+  if (t.length <= max) return t || '—';
+  return `${t.slice(0, max)}…`;
 }
 
 export default function CriarProvaProfessor({ user, onBack }) {
@@ -155,6 +103,12 @@ export default function CriarProvaProfessor({ user, onBack }) {
   const [abaElaborar, setAbaElaborar] = useState('nova');
   const [mostrarTodasProvasList, setMostrarTodasProvasList] = useState(false);
   const [excluindoId, setExcluindoId] = useState(null);
+
+  // Pré-visualização da prova: dados completos vindos da API e versão escolhida.
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewProva, setPreviewProva] = useState(null);
+  const [previewQuestoes, setPreviewQuestoes] = useState([]);
+  const [previewVersao, setPreviewVersao] = useState('professor');
 
   const pidNum = numId(user?.id);
   const pid = Number.isFinite(pidNum) ? pidNum : null;
@@ -345,6 +299,45 @@ export default function CriarProvaProfessor({ user, onBack }) {
 
   const setGabarito = (letra) => atualizarQuestao(() => ({ alternativa_correta: letra }));
 
+  const setAlturaImagem = (chave) => atualizarQuestao(() => ({ imagem_altura: chave }));
+  const removerImagem = () => atualizarQuestao(() => ({ imagem: null }));
+
+  const escolherImagem = useCallback(async () => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permissão necessária', 'Habilite o acesso à galeria para anexar uma imagem à questão.');
+        return;
+      }
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.5,
+        base64: true,
+        allowsEditing: false,
+      });
+      if (r.canceled || !r.assets?.[0]) return;
+      const a = r.assets[0];
+      const mime = a.mimeType || 'image/jpeg';
+      const b64 = a.base64;
+      if (!b64) {
+        Alert.alert('Erro', 'Não foi possível ler a imagem escolhida.');
+        return;
+      }
+      const dataUrl = `data:${mime};base64,${b64}`;
+      if (dataUrl.length > 1_400_000) {
+        Alert.alert(
+          'Imagem grande demais',
+          'Escolha uma imagem com resolução menor (até cerca de 1 MB em base64).',
+        );
+        return;
+      }
+      atualizarQuestao(() => ({ imagem: dataUrl }));
+    } catch (e) {
+      Alert.alert('Erro', e?.message || 'Falha ao abrir a galeria.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idxEditando]);
+
   const selecionarIndiceQuestao = (i) => {
     setIdxEditando(i);
     setEditorTab('enunciado');
@@ -445,6 +438,8 @@ export default function CriarProvaProfessor({ user, onBack }) {
               acc[L] = (q.alternativas[L] || '').trim();
               return acc;
             }, {}),
+            imagem: q.imagem || null,
+            imagem_altura: q.imagem ? (q.imagem_altura || 'media') : null,
           })),
         }),
       });
@@ -626,46 +621,111 @@ export default function CriarProvaProfessor({ user, onBack }) {
     );
   };
 
-  const gerarPdfProva = async () => {
+  const carregarPreview = useCallback(
+    async (prova) => {
+      if (!prova || !Number.isFinite(pid)) return;
+      const idProva = numId(prova.id);
+      if (!Number.isFinite(idProva)) return;
+      setPreviewLoading(true);
+      setPreviewProva(null);
+      setPreviewQuestoes([]);
+      try {
+        const baseUrl = await getApiUrl();
+        const res = await fetch(`${baseUrl}/professor/${pid}/provas/${idProva}`);
+        const raw = await res.text();
+        let data = {};
+        try {
+          const limpo = raw.replace(/^\uFEFF/, '').trim();
+          data = limpo ? JSON.parse(limpo) : {};
+        } catch {
+          const amostra = raw.replace(/^\uFEFF/, '').trim().slice(0, 220);
+          Alert.alert(
+            'Pré-visualização',
+            `Resposta inválida do servidor (HTTP ${res.status}).\n\n${amostra || '(vazio)'}`,
+          );
+          setProvaPdfModal(null);
+          return;
+        }
+        if (!res.ok || !data.success) {
+          Alert.alert('Pré-visualização', data.message || `HTTP ${res.status}`);
+          setProvaPdfModal(null);
+          return;
+        }
+        setPreviewProva(data.prova || prova);
+        setPreviewQuestoes(Array.isArray(data.questoes) ? data.questoes : []);
+      } catch (e) {
+        Alert.alert('Pré-visualização', e?.message || 'Falha na conexão.');
+        setProvaPdfModal(null);
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [pid],
+  );
+
+  const abrirPreviewProva = useCallback(
+    (prova) => {
+      setProvaPdfModal(prova);
+      setPreviewVersao('professor');
+      carregarPreview(prova);
+    },
+    [carregarPreview],
+  );
+
+  const fecharPreview = () => {
+    if (gerandoPdf || gerandoCapa) return;
+    setProvaPdfModal(null);
+    setPreviewProva(null);
+    setPreviewQuestoes([]);
+    setPreviewLoading(false);
+  };
+
+  const gerarPdfProvaCompleto = async (versao) => {
     if (!provaPdfModal || !Number.isFinite(pid)) return;
     const idProva = numId(provaPdfModal.id);
     if (!Number.isFinite(idProva)) return;
 
     if (Platform.OS === 'web') {
-      Alert.alert('PDF', 'Geração de PDF pelo app está disponível no Android ou iOS. No navegador use imprimir a partir do sistema.');
+      try {
+        const baseUrl = await getApiUrl();
+        const url = `${baseUrl.replace(/\/$/, '')}/professor/${pid}/provas/${idProva}/pdf-completo?versao=${
+          versao === 'professor' ? 'professor' : 'aluno'
+        }`;
+        const supported = await Linking.canOpenURL(url);
+        if (supported) await Linking.openURL(url);
+        else Alert.alert('PDF', `Abra no navegador:\n${url}`);
+      } catch (e) {
+        Alert.alert('PDF', e?.message || 'Falha ao abrir o link.');
+      }
       return;
     }
 
     setGerandoPdf(true);
     try {
       const baseUrl = await getApiUrl();
-      const res = await fetch(`${baseUrl}/professor/${pid}/provas/${idProva}`);
+      const res = await fetch(
+        `${baseUrl}/professor/${pid}/provas/${idProva}/pdf-completo?versao=${versao === 'professor' ? 'professor' : 'aluno'}`,
+      );
       const raw = await res.text();
-      let data = {};
-      try {
-        const limpo = raw.replace(/^\uFEFF/, '').trim();
-        data = limpo ? JSON.parse(limpo) : {};
-      } catch {
-        const amostra = raw.replace(/^\uFEFF/, '').trim().slice(0, 220);
-        Alert.alert(
-          'Resposta inválida do servidor',
-          `HTTP ${res.status}. A API não devolveu JSON (confira se a API foi reiniciada).\n\nInício da resposta:\n${amostra || '(vazio)'}`,
-        );
+      const ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const j = JSON.parse(raw);
+          if (j.message) msg = j.message;
+        } catch {
+          /* ignore */
+        }
+        Alert.alert('PDF', msg);
         return;
       }
-      if (!res.ok || !data.success) {
-        Alert.alert('Não foi possível carregar', data.message || `HTTP ${res.status}`);
+      if (!ct.includes('text/html')) {
+        Alert.alert('PDF', 'Resposta inesperada do servidor (não é HTML).');
         return;
       }
-      const questoes = data.questoes || [];
-      if (questoes.length === 0) {
-        Alert.alert('PDF', 'Esta prova ainda não possui questões registradas.');
-        return;
-      }
-      const html = montarHtmlProvaPdf(data.prova, questoes);
 
       const printOpts = {
-        html,
+        html: raw,
         width: 595,
         height: 842,
       };
@@ -673,7 +733,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
         printOpts.textZoom = 100;
       }
       if (Platform.OS === 'ios') {
-        printOpts.margins = { left: 18, right: 18, top: 18, bottom: 18 };
+        printOpts.margins = { left: 8, right: 8, top: 8, bottom: 8 };
       }
 
       let uri;
@@ -682,42 +742,31 @@ export default function CriarProvaProfessor({ user, onBack }) {
         uri = out?.uri;
       } catch (pe) {
         const msg = pe?.message || String(pe);
-        Alert.alert(
-          'Falha ao gerar PDF',
-          `${msg}\n\nSe estiver no Expo Go, teste em build de desenvolvimento ou atualize o app Expo.`,
-        );
+        Alert.alert('Falha ao gerar PDF', msg);
         return;
       }
       if (!uri) {
-        Alert.alert('PDF', 'O gerador não devolveu o caminho do arquivo. Tente novamente.');
+        Alert.alert('PDF', 'O gerador não devolveu o caminho do arquivo.');
         return;
       }
 
       try {
         const pode = await Sharing.isAvailableAsync();
         if (pode) {
-          const shareOpts =
-            Platform.OS === 'ios'
-              ? {
-                  mimeType: 'application/pdf',
-                  UTI: 'com.adobe.pdf',
-                  dialogTitle: 'Salvar ou compartilhar PDF',
-                }
-              : { mimeType: 'application/pdf', dialogTitle: 'Salvar ou compartilhar PDF' };
-          await Sharing.shareAsync(uri, shareOpts);
+          await Sharing.shareAsync(uri, {
+            mimeType: 'application/pdf',
+            UTI: Platform.OS === 'ios' ? 'com.adobe.pdf' : undefined,
+            dialogTitle:
+              versao === 'professor'
+                ? 'Salvar ou compartilhar PDF (professor)'
+                : 'Salvar ou compartilhar PDF (aluno)',
+          });
         } else {
-          Alert.alert(
-            'PDF gerado',
-            `Compartilhamento indisponível neste ambiente.\n\nArquivo:\n${uri}`,
-          );
+          Alert.alert('PDF gerado', uri);
         }
       } catch (se) {
-        Alert.alert(
-          'PDF criado',
-          `O PDF foi gerado, mas o menu de compartilhamento falhou.\n\nArquivo:\n${uri}\n\nDetalhe: ${se?.message || se}`,
-        );
+        Alert.alert('PDF', `Arquivo:\n${uri}\n\n${se?.message || se}`);
       }
-      setProvaPdfModal(null);
     } catch (e) {
       Alert.alert('PDF', e?.message || 'Falha inesperada.');
     } finally {
@@ -735,6 +784,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
 
   const renderPainelEtapa = () => {
     if (editorTab === 'enunciado') {
+      const alturaPx = alturaParaPx(questaoCorrente.imagem_altura);
       return (
         <>
           <Text style={styles.etapaTitulo}>1 — Elabore o enunciado</Text>
@@ -748,6 +798,67 @@ export default function CriarProvaProfessor({ user, onBack }) {
             value={questaoCorrente.enunciado}
             onChangeText={setEnunciado}
           />
+
+          <View style={styles.imgBlocoTituloLinha}>
+            <MaterialCommunityIcons name="image-outline" size={18} color={blueTheme.secondary} />
+            <Text style={styles.imgBlocoTitulo}>Imagem da questão (opcional)</Text>
+          </View>
+          <Text style={styles.imgBlocoAjuda}>
+            Anexe uma figura ou esquema. Escolha o tamanho de exibição para a imagem não ficar enorme na prova.
+          </Text>
+
+          {questaoCorrente.imagem ? (
+            <View style={styles.imgPreviewWrap}>
+              <Image
+                source={{ uri: questaoCorrente.imagem }}
+                style={[styles.imgPreview, { height: alturaPx }]}
+                resizeMode="contain"
+              />
+              <View style={styles.imgPreviewActions}>
+                <TouchableOpacity style={styles.imgBtnTrocar} onPress={escolherImagem}>
+                  <MaterialCommunityIcons name="image-edit-outline" size={18} color="#1A237E" />
+                  <Text style={styles.imgBtnTrocarTxt}>Trocar</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.imgBtnRemover} onPress={removerImagem}>
+                  <MaterialCommunityIcons name="trash-can-outline" size={18} color="#c62828" />
+                  <Text style={styles.imgBtnRemoverTxt}>Remover</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <TouchableOpacity style={styles.imgBtnSelecionar} onPress={escolherImagem}>
+              <MaterialCommunityIcons name="image-plus" size={22} color="#3949AB" />
+              <Text style={styles.imgBtnSelecionarTxt}>Adicionar imagem da galeria</Text>
+            </TouchableOpacity>
+          )}
+
+          <Text style={styles.alturaLabel}>Tamanho de exibição</Text>
+          <View style={styles.alturaRow}>
+            {ALTURAS_IMAGEM.map((a) => {
+              const sel = questaoCorrente.imagem_altura === a.key;
+              return (
+                <TouchableOpacity
+                  key={a.key}
+                  style={[styles.alturaChip, sel && styles.alturaChipSel]}
+                  onPress={() => setAlturaImagem(a.key)}
+                  activeOpacity={0.85}
+                  disabled={!questaoCorrente.imagem}
+                >
+                  <Text
+                    style={[
+                      styles.alturaChipTit,
+                      sel && styles.alturaChipTitSel,
+                      !questaoCorrente.imagem && styles.alturaChipDis,
+                    ]}
+                  >
+                    {a.label}
+                  </Text>
+                  <Text style={[styles.alturaChipSub, !questaoCorrente.imagem && styles.alturaChipDis]}>{a.subtitulo}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
           <TouchableOpacity style={styles.btnOutline} onPress={irProximaEtapa}>
             <Text style={styles.btnOutlineTxt}>Continuar para alternativas</Text>
             <MaterialCommunityIcons name="chevron-right" size={22} color={blueTheme.secondary} />
@@ -1099,7 +1210,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                 ) : (
                   provasNaLista.map((p) => (
                     <View key={p.id} style={styles.provaLinhaGerir}>
-                      <TouchableOpacity style={styles.provaLinhaMain} onPress={() => setProvaPdfModal(p)} activeOpacity={0.88}>
+                      <TouchableOpacity style={styles.provaLinhaMain} onPress={() => abrirPreviewProva(p)} activeOpacity={0.88}>
                         <MaterialCommunityIcons
                           name="file-document-outline"
                           size={22}
@@ -1112,7 +1223,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                             {p.nome_materia} · {p.nome_turma} ({p.turno_turma})
                           </Text>
                           <Text style={styles.provaMetaDim}>{fmtData(p.dt_criacao)}</Text>
-                          <Text style={styles.provaToquePdf}>PDF / capa OMR</Text>
+                          <Text style={styles.provaToquePdf}>Pré-visualizar / baixar PDF</Text>
                         </View>
                         <MaterialCommunityIcons name="chevron-right" size={22} color="#BDBDBD" />
                       </TouchableOpacity>
@@ -1158,60 +1269,215 @@ export default function CriarProvaProfessor({ user, onBack }) {
       <Modal
         visible={provaPdfModal != null}
         transparent
-        animationType="fade"
-        onRequestClose={() => !gerandoPdf && !gerandoCapa && setProvaPdfModal(null)}
+        animationType="slide"
+        onRequestClose={fecharPreview}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitulo}>Prova</Text>
-            {provaPdfModal && (
-              <>
-                <Text style={styles.modalProvaNome}>{provaPdfModal.titulo}</Text>
-                <Text style={styles.modalProvaMeta}>
-                  {provaPdfModal.nome_materia} · {provaPdfModal.nome_turma} ({provaPdfModal.turno_turma})
+        <View style={styles.previewBackdrop}>
+          <View style={styles.previewSheet}>
+            <View style={styles.previewHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.previewSubLabel}>Pré-visualizando prova</Text>
+                <Text style={styles.previewTitulo} numberOfLines={2}>
+                  {provaPdfModal?.titulo || 'Prova'}
                 </Text>
-                <Text style={styles.modalProvaMetaDim}>{fmtData(provaPdfModal.dt_criacao)}</Text>
-              </>
+                {provaPdfModal && (
+                  <Text style={styles.previewMeta}>
+                    {provaPdfModal.nome_materia} · {provaPdfModal.nome_turma} ({provaPdfModal.turno_turma})
+                  </Text>
+                )}
+                {provaPdfModal && (
+                  <Text style={styles.previewMetaDim}>{fmtData(provaPdfModal.dt_criacao)}</Text>
+                )}
+              </View>
+              <TouchableOpacity
+                style={styles.previewBtnFechar}
+                onPress={fecharPreview}
+                disabled={gerandoPdf || gerandoCapa}
+              >
+                <MaterialCommunityIcons name="close" size={24} color="#1A237E" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.versaoBar}>
+              <TouchableOpacity
+                style={[styles.versaoChip, previewVersao === 'professor' && styles.versaoChipSel]}
+                onPress={() => setPreviewVersao('professor')}
+                activeOpacity={0.85}
+              >
+                <MaterialCommunityIcons
+                  name="account-tie-outline"
+                  size={18}
+                  color={previewVersao === 'professor' ? '#1A237E' : '#9E9E9E'}
+                />
+                <Text style={[styles.versaoChipTxt, previewVersao === 'professor' && styles.versaoChipTxtSel]}>
+                  Professor (gabarito)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.versaoChip, previewVersao === 'aluno' && styles.versaoChipSel]}
+                onPress={() => setPreviewVersao('aluno')}
+                activeOpacity={0.85}
+              >
+                <MaterialCommunityIcons
+                  name="account-school-outline"
+                  size={18}
+                  color={previewVersao === 'aluno' ? '#1A237E' : '#9E9E9E'}
+                />
+                <Text style={[styles.versaoChipTxt, previewVersao === 'aluno' && styles.versaoChipTxtSel]}>
+                  Aluno (em branco)
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {previewLoading ? (
+              <View style={styles.previewCentral}>
+                <ActivityIndicator size="large" color="#3949AB" />
+                <Text style={styles.previewCentralTxt}>Carregando questões…</Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.previewScroll} contentContainerStyle={styles.previewScrollContent}>
+                <View style={styles.previewCapaCard}>
+                  <View style={styles.previewCapaHeader}>
+                    <MaterialCommunityIcons name="card-account-details-outline" size={20} color="#FFF" />
+                    <Text style={styles.previewCapaHeaderTxt}>
+                      Capa de prova{previewVersao === 'professor' ? ' (com gabarito preenchido)' : ' (em branco para o aluno)'}
+                    </Text>
+                  </View>
+                  <Text style={styles.previewCapaTit}>{previewProva?.titulo || provaPdfModal?.titulo || 'Prova'}</Text>
+                  <View style={styles.previewMetaRow}>
+                    <Text style={styles.previewMetaLabel}>Matéria</Text>
+                    <Text style={styles.previewMetaVal}>{previewProva?.nome_materia || provaPdfModal?.nome_materia || '—'}</Text>
+                  </View>
+                  <View style={styles.previewMetaRow}>
+                    <Text style={styles.previewMetaLabel}>Turma</Text>
+                    <Text style={styles.previewMetaVal}>
+                      {previewProva?.nome_turma || provaPdfModal?.nome_turma || '—'} (
+                      {previewProva?.turno_turma || provaPdfModal?.turno_turma || '—'})
+                    </Text>
+                  </View>
+                  <Text style={styles.previewCapaInstr}>
+                    {previewVersao === 'professor'
+                      ? 'A bolha preenchida indica a alternativa correta de cada questão (uso interno do professor).'
+                      : 'O aluno preenche a identificação e marca uma bolha por questão.'}
+                  </Text>
+                  <View style={styles.previewBolhasGrid}>
+                    {previewQuestoes.map((q, i) => {
+                      const correta = String(q.alternativa_correta || '').toUpperCase().charAt(0);
+                      return (
+                        <View key={`b-${i}`} style={styles.previewBolhaLinha}>
+                          <Text style={styles.previewBolhaQ}>Q{i + 1}</Text>
+                          {LETRAS.map((L) => {
+                            const marcada = previewVersao === 'professor' && L === correta;
+                            return (
+                              <View key={L} style={styles.previewBolhaCol}>
+                                <View style={[styles.previewBolha, marcada && styles.previewBolhaMarcada]} />
+                                <Text style={styles.previewBolhaLbl}>{L}</Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      );
+                    })}
+                    {previewQuestoes.length === 0 && (
+                      <Text style={styles.previewVazioTxt}>Esta prova ainda não tem questões registradas.</Text>
+                    )}
+                  </View>
+                </View>
+
+                <Text style={styles.previewSecaoTit}>Caderno de questões</Text>
+                {previewQuestoes.length === 0 ? (
+                  <Text style={styles.previewVazioTxt}>—</Text>
+                ) : (
+                  previewQuestoes.map((q, i) => {
+                    const correta = String(q.alternativa_correta || '').toUpperCase().charAt(0);
+                    const altPx = alturaParaPx(q.imagem_altura);
+                    return (
+                      <View key={`q-${i}`} style={styles.previewQuestao}>
+                        <Text style={styles.previewQuestaoNum}>Questão {i + 1}</Text>
+                        <Text style={styles.previewQuestaoEnun}>{q.enunciado}</Text>
+                        {q.imagem ? (
+                          <Image
+                            source={{ uri: q.imagem }}
+                            style={[styles.previewQuestaoImg, { height: altPx }]}
+                            resizeMode="contain"
+                          />
+                        ) : null}
+                        {LETRAS.map((L, k) => {
+                          const txt = [q.opcao_a, q.opcao_b, q.opcao_c, q.opcao_d, q.opcao_e][k];
+                          const isCorreta = previewVersao === 'professor' && L === correta;
+                          return (
+                            <View
+                              key={`q-${i}-${L}`}
+                              style={[styles.previewAlt, isCorreta && styles.previewAltCorreta]}
+                            >
+                              <Text style={[styles.previewAltLetra, isCorreta && styles.previewAltLetraCorreta]}>
+                                {L})
+                              </Text>
+                              <Text style={[styles.previewAltTxt, isCorreta && styles.previewAltTxtCorreta]}>
+                                {resumoOpcaoPreview(txt, 240)}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    );
+                  })
+                )}
+
+                {previewVersao === 'professor' && previewQuestoes.length > 0 && (
+                  <View style={styles.previewGabaritoCard}>
+                    <Text style={styles.previewGabaritoTit}>Gabarito completo (uso interno)</Text>
+                    <View style={styles.previewGabaritoLista}>
+                      {previewQuestoes.map((q, i) => (
+                        <View key={`g-${i}`} style={styles.previewGabaritoChip}>
+                          <Text style={styles.previewGabaritoChipTxt}>
+                            Q{i + 1}: <Text style={styles.previewGabaritoChipResp}>{String(q.alternativa_correta || '').toUpperCase().charAt(0) || '—'}</Text>
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+              </ScrollView>
             )}
-            <Text style={styles.modalAjuda}>
-              Gera um PDF com enunciados, alternativas e gabarito (professor), ou a capa OMR com dados da prova e
-              quadradinhos para o aluno preencher.
-            </Text>
-            <TouchableOpacity
-              style={[styles.modalBtnPdf, (gerandoPdf || gerandoCapa) && styles.primaryBtnDisabled]}
-              onPress={gerarPdfProva}
-              disabled={gerandoPdf || gerandoCapa}
-            >
-              {gerandoPdf ? (
-                <ActivityIndicator color="#FFF" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="file-pdf-box" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.modalBtnPdfTxt}>PDF da prova (professor)</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.modalBtnCapa, (gerandoPdf || gerandoCapa) && styles.primaryBtnDisabled]}
-              onPress={() => provaPdfModal && gerarPdfCapaOmR(provaPdfModal.id)}
-              disabled={gerandoPdf || gerandoCapa}
-            >
-              {gerandoCapa ? (
-                <ActivityIndicator color="#FFF" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="card-account-details-outline" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.modalBtnCapaTxt}>Capa OMR (alunos)</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.modalBtnFechar}
-              onPress={() => !gerandoPdf && !gerandoCapa && setProvaPdfModal(null)}
-              disabled={gerandoPdf || gerandoCapa}
-            >
-              <Text style={styles.modalBtnFecharTxt}>Fechar</Text>
-            </TouchableOpacity>
+
+            <View style={styles.previewFooter}>
+              <TouchableOpacity
+                style={[styles.previewBtnPdf, (gerandoPdf || previewLoading) && styles.primaryBtnDisabled]}
+                onPress={() => gerarPdfProvaCompleto(previewVersao)}
+                disabled={gerandoPdf || previewLoading || previewQuestoes.length === 0}
+              >
+                {gerandoPdf ? (
+                  <ActivityIndicator color="#FFF" />
+                ) : (
+                  <>
+                    <MaterialCommunityIcons name="file-pdf-box" size={22} color="#FFF" style={{ marginRight: 8 }} />
+                    <Text style={styles.previewBtnPdfTxt}>
+                      Baixar PDF — {previewVersao === 'professor' ? 'Professor' : 'Aluno'}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.previewBtnCapa, (gerandoCapa || previewLoading) && styles.primaryBtnDisabled]}
+                onPress={() => provaPdfModal && gerarPdfCapaOmR(provaPdfModal.id)}
+                disabled={gerandoCapa || previewLoading}
+              >
+                {gerandoCapa ? (
+                  <ActivityIndicator color="#FFF" />
+                ) : (
+                  <>
+                    <MaterialCommunityIcons
+                      name="card-account-details-outline"
+                      size={20}
+                      color="#FFF"
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={styles.previewBtnCapaTxt}>Apenas capa OMR</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -1333,52 +1599,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   btnMostrarMaisTxt: { color: '#3949AB', fontWeight: 'bold', fontSize: 15, marginRight: 6 },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    backgroundColor: '#FFF',
-    borderRadius: 18,
-    padding: 22,
-    elevation: 8,
-  },
-  modalTitulo: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#757575',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginBottom: 8,
-  },
-  modalProvaNome: { fontSize: 18, fontWeight: 'bold', color: '#1A237E' },
-  modalProvaMeta: { fontSize: 14, color: '#616161', marginTop: 8, lineHeight: 20 },
-  modalProvaMetaDim: { fontSize: 12, color: '#9E9E9E', marginTop: 4 },
-  modalAjuda: { fontSize: 13, color: '#757575', marginTop: 16, lineHeight: 19 },
-  modalBtnPdf: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#c62828',
-    paddingVertical: 14,
-    borderRadius: 12,
-    marginTop: 18,
-  },
-  modalBtnPdfTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
-  modalBtnCapa: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#00695C',
-    paddingVertical: 14,
-    borderRadius: 12,
-    marginTop: 10,
-  },
-  modalBtnCapaTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
-  modalBtnFechar: { alignItems: 'center', paddingVertical: 14, marginTop: 8 },
-  modalBtnFecharTxt: { color: '#3949AB', fontSize: 16, fontWeight: '600' },
   label: { fontSize: 13, fontWeight: '600', color: '#424242', marginBottom: 6 },
   hint: { fontSize: 13, color: '#757575', marginBottom: 10 },
   input: {
@@ -1592,4 +1812,314 @@ const styles = StyleSheet.create({
   primaryBtnDisabled: { opacity: 0.65 },
   primaryBtnTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
   muted: { color: '#888' },
+
+  imgBlocoTituloLinha: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    marginBottom: 4,
+  },
+  imgBlocoTitulo: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#1A237E',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginLeft: 6,
+  },
+  imgBlocoAjuda: { fontSize: 12, color: '#757575', marginBottom: 10, lineHeight: 17 },
+  imgBtnSelecionar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#3949AB',
+    borderStyle: 'dashed',
+    backgroundColor: '#F5F7FF',
+    marginBottom: 12,
+  },
+  imgBtnSelecionarTxt: { color: '#3949AB', fontWeight: '600', fontSize: 14, marginLeft: 8 },
+  imgPreviewWrap: {
+    backgroundColor: '#FAFAFA',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    padding: 8,
+    marginBottom: 12,
+  },
+  imgPreview: { width: '100%', borderRadius: 8, backgroundColor: '#FFF' },
+  imgPreviewActions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  imgBtnTrocar: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 12 },
+  imgBtnTrocarTxt: { color: '#1A237E', fontWeight: '600', fontSize: 13, marginLeft: 4 },
+  imgBtnRemover: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 12 },
+  imgBtnRemoverTxt: { color: '#c62828', fontWeight: '600', fontSize: 13, marginLeft: 4 },
+  alturaLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#424242',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  alturaRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  alturaChip: {
+    flex: 1,
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    marginHorizontal: 4,
+    alignItems: 'center',
+  },
+  alturaChipSel: { borderColor: '#3949AB', borderWidth: 2, backgroundColor: '#E8EAF6' },
+  alturaChipTit: { fontSize: 13, fontWeight: '700', color: '#616161' },
+  alturaChipTitSel: { color: '#1A237E' },
+  alturaChipSub: { fontSize: 10, color: '#9E9E9E', marginTop: 2 },
+  alturaChipDis: { color: '#BDBDBD' },
+
+  previewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
+  },
+  previewSheet: {
+    backgroundColor: '#F5F7FF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    height: '92%',
+    paddingTop: 12,
+    elevation: 10,
+  },
+  previewHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E0E3F0',
+  },
+  previewSubLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#7986CB',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  previewTitulo: { fontSize: 18, fontWeight: '800', color: '#1A237E', marginTop: 2 },
+  previewMeta: { fontSize: 13, color: '#424242', marginTop: 4 },
+  previewMetaDim: { fontSize: 11, color: '#9E9E9E', marginTop: 2 },
+  previewBtnFechar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    elevation: 2,
+  },
+  versaoBar: {
+    flexDirection: 'row',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  versaoChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: 22,
+    backgroundColor: '#FFF',
+    borderWidth: 1,
+    borderColor: '#E0E3F0',
+  },
+  versaoChipSel: { borderColor: '#3949AB', backgroundColor: '#E8EAF6', borderWidth: 2 },
+  versaoChipTxt: { fontSize: 12, fontWeight: '600', color: '#9E9E9E', marginLeft: 6 },
+  versaoChipTxtSel: { color: '#1A237E' },
+  previewCentral: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  previewCentralTxt: { color: '#5C6BC0', marginTop: 12, fontSize: 13 },
+  previewScroll: { flex: 1 },
+  previewScrollContent: { padding: 16, paddingBottom: 28 },
+  previewCapaCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E0E3F0',
+    padding: 14,
+    marginBottom: 14,
+  },
+  previewCapaHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1A237E',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    marginBottom: 12,
+  },
+  previewCapaHeaderTxt: { color: '#FFF', fontSize: 12, fontWeight: '700', marginLeft: 6, flex: 1 },
+  previewCapaTit: { fontSize: 16, fontWeight: '800', color: '#1A237E', marginBottom: 8 },
+  previewMetaRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  previewMetaLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#7986CB',
+    textTransform: 'uppercase',
+    width: 64,
+  },
+  previewMetaVal: { fontSize: 13, color: '#212121', flex: 1 },
+  previewCapaInstr: {
+    fontSize: 11,
+    color: '#5C6BC0',
+    fontStyle: 'italic',
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  previewBolhasGrid: {
+    backgroundColor: '#F5F7FF',
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderWidth: 1,
+    borderColor: '#E0E3F0',
+  },
+  previewBolhaLinha: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEEEEE',
+  },
+  previewBolhaQ: { fontSize: 11, fontWeight: '700', color: '#1A237E', width: 32 },
+  previewBolhaCol: { flex: 1, alignItems: 'center' },
+  previewBolha: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: '#1e293b',
+    backgroundColor: '#FFF',
+  },
+  previewBolhaMarcada: {
+    backgroundColor: '#1e293b',
+    borderColor: '#0f172a',
+  },
+  previewBolhaLbl: { fontSize: 9, color: '#757575', marginTop: 2 },
+  previewVazioTxt: { color: '#9E9E9E', fontStyle: 'italic', textAlign: 'center', padding: 12 },
+  previewSecaoTit: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#1A237E',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 8,
+    marginTop: 4,
+  },
+  previewQuestao: {
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderLeftWidth: 4,
+    borderLeftColor: '#3949AB',
+    padding: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#EEEEEE',
+  },
+  previewQuestaoNum: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#3949AB',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  previewQuestaoEnun: { fontSize: 13, color: '#212121', lineHeight: 18, marginBottom: 8 },
+  previewQuestaoImg: {
+    width: '100%',
+    borderRadius: 8,
+    backgroundColor: '#FAFAFA',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    marginBottom: 8,
+  },
+  previewAlt: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: 5,
+    paddingHorizontal: 6,
+    borderRadius: 6,
+    marginBottom: 2,
+  },
+  previewAltCorreta: {
+    backgroundColor: 'rgba(46, 125, 50, 0.10)',
+    borderWidth: 1,
+    borderColor: '#2E7D32',
+    borderStyle: 'dashed',
+  },
+  previewAltLetra: { fontSize: 13, fontWeight: '800', color: '#1A237E', width: 22 },
+  previewAltLetraCorreta: { color: '#1B5E20' },
+  previewAltTxt: { fontSize: 12, color: '#424242', flex: 1, lineHeight: 17 },
+  previewAltTxtCorreta: { color: '#1B5E20', fontWeight: '600' },
+  previewGabaritoCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#3949AB',
+    borderStyle: 'dashed',
+    padding: 12,
+    marginTop: 6,
+  },
+  previewGabaritoTit: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1A237E',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 8,
+  },
+  previewGabaritoLista: { flexDirection: 'row', flexWrap: 'wrap' },
+  previewGabaritoChip: {
+    backgroundColor: '#F5F7FF',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginRight: 6,
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#E0E3F0',
+  },
+  previewGabaritoChipTxt: { fontSize: 11, color: '#424242', fontWeight: '600' },
+  previewGabaritoChipResp: { color: '#1A237E', fontWeight: '800' },
+  previewFooter: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 18,
+    backgroundColor: '#FFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E0E3F0',
+  },
+  previewBtnPdf: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#c62828',
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  previewBtnPdfTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 15 },
+  previewBtnCapa: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#00695C',
+    paddingVertical: 11,
+    borderRadius: 12,
+    marginTop: 8,
+  },
+  previewBtnCapaTxt: { color: '#FFF', fontWeight: '600', fontSize: 13 },
 });
