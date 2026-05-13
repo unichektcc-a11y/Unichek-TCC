@@ -29,8 +29,13 @@
       "usesCleartextTraffic": true,
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.READ_MEDIA_IMAGES"
-      ]
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "package": "com.anonymous.appunichek"
     },
     "plugins": [
       [
@@ -38,6 +43,12 @@
         {
           "photosPermission": "O UniChek usa a galeria para enviar foto do cartão-resposta no teste de correção.",
           "cameraPermission": "O UniChek usa a câmera para fotografar o cartão-resposta no teste de correção."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "O UniChek usa a câmera para fotografar a capa e o gabarito no teste de correção."
         }
       ]
     ],

@@ -3,12 +3,13 @@ const sql = require('mssql');
 const cors = require('cors');
 const multer = require('multer');
 const dbConfig = require('./dbConfig');
-const { analisarLinhaBolhasDemo } = require('./omrDemo');
+const { analisarGabaritoCapaDemo } = require('./omrDemo');
 const {
     montarHtmlCapaProva,
     montarHtmlProvaCompleta,
     formatarDataProvaCapa,
     ALTURAS_IMAGEM,
+    normalizarImagemQuestaoDb,
 } = require('./capaProvaHtml');
 
 const ALTURAS_IMAGEM_VALIDAS = new Set(Object.keys(ALTURAS_IMAGEM));
@@ -30,11 +31,17 @@ async function preCalcularDisponibilidadeImagem(pool) {
     const tabelas = ['Questoes_Prova', 'Questoes_Banco'];
     for (const t of tabelas) {
         try {
-            const r = await pool.request().query(
-                `SELECT COL_LENGTH('dbo.${t}', 'imagem') AS img, COL_LENGTH('dbo.${t}', 'imagem_altura') AS alt`,
-            );
-            const row = r.recordset[0] || {};
-            const ok = row.img != null && row.alt != null;
+            /** COL_LENGTH('dbo.Tabela',…) costuma falhar ou dar NULL em alguns hosts — INFORMATION_SCHEMA é confiável. */
+            const r = await pool.request().query(`
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+                    WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = '${t}' AND COLUMN_NAME = 'imagem'
+                ) AND EXISTS (
+                    SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+                    WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = '${t}' AND COLUMN_NAME = 'imagem_altura'
+                ) THEN 1 ELSE 0 END AS ok
+            `);
+            const ok = Number(r.recordset[0]?.ok) === 1;
             const sqlSel = ok
                 ? 'imagem, imagem_altura'
                 : "CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura";
@@ -50,15 +57,9 @@ function tabelaTemImagem(tabela) {
     return Boolean(v && v.trim().startsWith('imagem'));
 }
 
-let _imagemPreCalcRodou = false;
 async function garantirCacheImagem(pool) {
-    if (_imagemPreCalcRodou) return;
-    _imagemPreCalcRodou = true;
-    try {
-        await preCalcularDisponibilidadeImagem(pool);
-    } catch {
-        _imagemPreCalcRodou = false;
-    }
+    /** Sempre atualiza o cache (rápido). Evita ficar preso em “sem coluna imagem” após migrar o SQL sem reiniciar a API. */
+    await preCalcularDisponibilidadeImagem(pool);
 }
 
 function sanitizarImagemQuestao(raw, alturaRaw) {
@@ -68,7 +69,10 @@ function sanitizarImagemQuestao(raw, alturaRaw) {
     if (s.length > TAMANHO_MAX_IMAGEM_BASE64) {
         return { erro: 'A imagem está muito grande. Use uma resolução menor (limite ~1 MB em base64).' };
     }
-    if (!/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(s) && !/^[A-Za-z0-9+/=\s]+$/.test(s)) {
+    const temBase64Marker = /;base64,/i.test(s);
+    const dataUrlImagem = /^data:image\//i.test(s) && temBase64Marker;
+    const base64Puro = /^[A-Za-z0-9+/=\s_-]+$/.test(s);
+    if (!dataUrlImagem && !base64Puro) {
         return { erro: 'Formato de imagem inválido — envie como data URL (data:image/...;base64,...) ou base64 puro.' };
     }
     let altura = String(alturaRaw || '').trim().toLowerCase();
@@ -80,6 +84,48 @@ const uploadOmr = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 15 * 1024 * 1024 },
 });
+
+/** Buffer da imagem: multipart `foto` ou JSON `imagem` / `fotoBase64` (data URL ou base64 cru). */
+function bufferImagemOmrDoRequest(req) {
+    if (req.file?.buffer?.length) return req.file.buffer;
+    const body = req.body;
+    if (!body || typeof body !== 'object') return null;
+    const raw = String(body.imagem || body.fotoBase64 || '').trim();
+    if (!raw) return null;
+    const lo = raw.toLowerCase();
+    const marker = ';base64,';
+    const idx = lo.indexOf(marker);
+    const b64 = (idx !== -1 ? raw.slice(idx + marker.length) : raw).replace(/\s/g, '');
+    if (b64.length < 80) return null;
+    try {
+        const buf = Buffer.from(b64, 'base64');
+        return buf.length > 32 ? buf : null;
+    } catch {
+        return null;
+    }
+}
+
+function omrUploadMulterSeNecessario(req, res, next) {
+    const ct = (req.headers['content-type'] || '').toLowerCase();
+    if (ct.includes('multipart/form-data')) {
+        return uploadOmr.single('foto')(req, res, (err) => {
+            if (err) {
+                return res.status(400).json({ success: false, message: err.message || 'Falha no upload da imagem.' });
+            }
+            next();
+        });
+    }
+    next();
+}
+
+function validarIdsOmrMiddleware(req, res, next) {
+    const idP = parseInt(req.params.pid, 10);
+    const idProva = parseInt(req.params.idProva, 10);
+    if (Number.isNaN(idP) || Number.isNaN(idProva)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    next();
+}
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
@@ -175,7 +221,10 @@ function serializarQuestoesProvaLista(rows) {
         opcao_d: String(q.opcao_d ?? ''),
         opcao_e: String(q.opcao_e ?? ''),
         alternativa_correta: normalizarGabaritoChar(q.alternativa_correta),
-        imagem: q.imagem != null && q.imagem !== undefined ? String(q.imagem) : null,
+        imagem: (() => {
+            const img = normalizarImagemQuestaoDb(q.imagem);
+            return img || null;
+        })(),
         imagem_altura: q.imagem_altura != null && q.imagem_altura !== undefined ? String(q.imagem_altura) : null,
     }));
 }
@@ -715,29 +764,22 @@ app.delete('/professor/:pid/provas/:idProva', async (req, res) => {
     }
 });
 
-/** Laboratório OMR: foto da faixa central com 5 bolhas preenchidas (A–E); compara só com a questão 1. */
+/** Laboratório OMR: foto da área do gabarito (duas colunas como na capa); compara todas as questões da prova.
+ *  Aceita multipart (campo `foto`) ou JSON `{ "imagem": "data:image/jpeg;base64,..." }` (recomendado no app Expo).
+ */
 app.post(
     '/professor/:pid/provas/:idProva/omr-teste',
-    (req, res, next) => {
-        const idP = parseInt(req.params.pid, 10);
-        const idProva = parseInt(req.params.idProva, 10);
-        if (Number.isNaN(idP) || Number.isNaN(idProva)) {
-            return res.status(400).json({ success: false, message: 'IDs inválidos.' });
-        }
-        uploadOmr.single('foto')(req, res, (err) => {
-            if (err) {
-                return res.status(400).json({ success: false, message: err.message || 'Falha no upload da imagem.' });
-            }
-            next();
-        });
-    },
+    validarIdsOmrMiddleware,
+    omrUploadMulterSeNecessario,
     async (req, res) => {
         const idP = parseInt(req.params.pid, 10);
         const idProva = parseInt(req.params.idProva, 10);
-        if (!req.file?.buffer?.length) {
+        const imageBuffer = bufferImagemOmrDoRequest(req);
+        if (!imageBuffer?.length) {
             return res.status(400).json({
                 success: false,
-                message: 'Envie uma imagem no campo multipart "foto" (câmera ou galeria).',
+                message:
+                    'Envie a imagem: multipart com campo "foto" ou JSON com "imagem" (data URL ou base64 puro, mín. ~64 bytes).',
             });
         }
         try {
@@ -748,30 +790,82 @@ app.post(
             if (!cab.recordset.length) {
                 return res.status(404).json({ success: false, message: 'Prova não encontrada.' });
             }
-            const q1 = await pool.request().input('idp', sql.Int, idProva).query(`
-                SELECT TOP 1 alternativa_correta
+            const qRows = await pool.request().input('idp', sql.Int, idProva).query(`
+                SELECT ordem, alternativa_correta
                 FROM Questoes_Prova WHERE id_prova = @idp ORDER BY ordem ASC
             `);
-            if (!q1.recordset.length) {
+            if (!qRows.recordset.length) {
                 return res.status(400).json({ success: false, message: 'Esta prova não tem questões.' });
             }
-            const gab = String(q1.recordset[0].alternativa_correta || '')
-                .trim()
-                .toUpperCase()
-                .charAt(0);
-            const omr = await analisarLinhaBolhasDemo(req.file.buffer);
-            const leu = omr.escolhida;
-            const acertou = omr.certeza && leu === gab;
+            const gabs = qRows.recordset.map((row) => normalizarGabaritoChar(row.alternativa_correta));
+            const n = gabs.length;
+            const capa = await analisarGabaritoCapaDemo(imageBuffer, n);
+            const omrPorQuestao = capa.questoes || [];
+            let acertos = 0;
+            const questoes = [];
+            for (let i = 0; i < n; i++) {
+                const omr = omrPorQuestao[i] || {
+                    escolhida: '?',
+                    contrast: 0,
+                    certeza: false,
+                    leituras: [],
+                };
+                const leu = omr.escolhida;
+                const gab = gabs[i];
+                const cert = !!omr.certeza;
+                const leituraValida = leu && leu !== '?' && LETRAS_QUESTAO.includes(String(leu).toUpperCase().charAt(0));
+                const acertou = cert && leituraValida && String(leu).toUpperCase().charAt(0) === gab;
+                if (acertou) acertos += 1;
+                questoes.push({
+                    ordem: i + 1,
+                    gabarito: gab,
+                    leitura: leu,
+                    certeza: cert,
+                    acertou,
+                    contrast: omr.contrast,
+                    ratio: omr.ratio,
+                    leituras: omr.leituras,
+                });
+            }
+            const notaZeroDez = n > 0 ? Math.round((acertos / n) * 1000) / 100 : 0;
+            const confiaveis = questoes.filter((q) => q.certeza && q.leitura && q.leitura !== '?');
+            const totalConfiaveis = confiaveis.length;
+            const acertosConfiaveis = confiaveis.filter((q) => q.acertou).length;
+            const notaConfiavelZeroDez =
+                totalConfiaveis > 0 ? Math.round((acertosConfiaveis / totalConfiaveis) * 1000) / 100 : null;
+            const semLeitura = questoes.filter((q) => q.leitura === '?').length;
+            const q1 = questoes[0];
+            const avisoUso =
+                'Leitura automática experimental: não use como nota oficial sem conferência humana. ' +
+                'Use capa impressa com os quadrados pretos nos cantos do gabarito e foto nítida, de frente, com boa luz.';
             res.json({
                 success: true,
                 demo: true,
-                omr,
-                gabarito_questao_1: gab,
-                acertou_questao_1: acertou,
-                nota_demo_uma_questao: acertou ? 10 : 0,
-                mensagem: omr.certeza
-                    ? `Opção mais escura na faixa central: ${leu}. Gabarito da questão 1: ${gab}.`
-                    : 'Contraste baixo entre as colunas A–E. Use boa luz, foco nítido e caneta preta preenchendo uma bolha na faixa central da foto.',
+                leitura_experimental: true,
+                nao_usar_como_nota_oficial: true,
+                aviso_uso: avisoUso,
+                total_questoes: n,
+                acertos,
+                nota_zero_dez: notaZeroDez,
+                total_leituras_confiaveis: totalConfiaveis,
+                acertos_leituras_confiaveis: acertosConfiaveis,
+                nota_confiavel_zero_dez: notaConfiavelZeroDez,
+                questoes_sem_marca_detectada: semLeitura,
+                questoes,
+                y_grid_escolhido: capa.y_grid_escolhido,
+                omr_metodo: capa.omr_metodo,
+                omr_detalhe: capa.omr_detalhe,
+                omr_preview: capa.omr_preview || null,
+                omr: omrPorQuestao[0] || null,
+                gabarito_questao_1: q1?.gabarito,
+                acertou_questao_1: !!q1?.acertou,
+                nota_demo_uma_questao: q1?.acertou ? 10 : 0,
+                mensagem:
+                    totalConfiaveis === 0
+                        ? `${avisoUso} Nenhuma questão com leitura confiável nesta foto — tente outro enquadramento ou mais luz.`
+                        : totalConfiaveis < n
+                          ? `${avisoUso} Nota confiável só sobre ${totalConfiaveis}/${n} questão(ões) com leitura segura (${acertosConfiaveis} acerto(s) nesse subconjunto).`
+                          : `${avisoUso} Todas as ${n} questões com leitura confiável: ${acertosConfiaveis} acerto(s). Nota (0–10) sobre leituras confiáveis: ${notaConfiavelZeroDez}.`,
             });
         } catch (e) {
             const msg = e.message || '';
@@ -945,7 +1039,8 @@ app.get('/professor/:id/provas', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         let result = await pool.request().input('pid', sql.Int, idProfessor).query(`
-            SELECT p.id, p.titulo, p.dt_criacao, m.nome_materia, t.nome_turma, t.periodo AS turno_turma
+            SELECT p.id, p.titulo, p.dt_criacao, m.nome_materia, t.nome_turma, t.periodo AS turno_turma,
+                   (SELECT COUNT(*) FROM Questoes_Prova qp WHERE qp.id_prova = p.id) AS total_questoes
             FROM Provas p
             INNER JOIN Materias m ON p.id_materia = m.id
             INNER JOIN Turmas t ON p.id_turma = t.id

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   StatusBar,
   ActivityIndicator,
   RefreshControl,
+  Animated,
+  Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
@@ -50,6 +52,14 @@ function rotuloDias(dias) {
   return `em ${dias}d`;
 }
 
+function saudacaoPorHora() {
+  const h = new Date().getHours();
+  if (h >= 5 && h < 12) return 'Bom dia';
+  if (h >= 12 && h < 18) return 'Boa tarde';
+  if (h >= 18 && h < 23) return 'Boa noite';
+  return 'Olá';
+}
+
 export default function HomeProfessor({ user, onLogout }) {
   const blueTheme = {
     primary: '#1A237E',
@@ -62,6 +72,27 @@ export default function HomeProfessor({ user, onLogout }) {
   const [resumo, setResumo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  const dashOpacity = useRef(new Animated.Value(0)).current;
+  const dashTranslate = useRef(new Animated.Value(16)).current;
+
+  const animarPainel = useCallback(() => {
+    dashOpacity.setValue(0);
+    dashTranslate.setValue(16);
+    Animated.parallel([
+      Animated.timing(dashOpacity, {
+        toValue: 1,
+        duration: 480,
+        useNativeDriver: true,
+      }),
+      Animated.spring(dashTranslate, {
+        toValue: 0,
+        tension: 50,
+        friction: 9,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [dashOpacity, dashTranslate]);
 
   const carregarResumo = useCallback(async (silencioso = false) => {
     if (!user?.id) {
@@ -89,6 +120,12 @@ export default function HomeProfessor({ user, onLogout }) {
   useEffect(() => {
     if (subtela === 'home') carregarResumo(true);
   }, [subtela, carregarResumo]);
+
+  useEffect(() => {
+    if (subtela !== 'home') return;
+    if (loading) return;
+    animarPainel();
+  }, [subtela, loading, animarPainel]);
 
   if (subtela === 'criarProva') {
     return <CriarProvaProfessor user={user} onBack={() => setSubtela('home')} />;
@@ -125,9 +162,14 @@ export default function HomeProfessor({ user, onLogout }) {
 
       <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.welcomeText}>Bem-vindo, Professor(a)</Text>
+          <Text style={styles.welcomeText}>
+            {saudacaoPorHora()} — painel do docente
+          </Text>
           <Text style={styles.userName} numberOfLines={1}>
             {user?.nome || 'Docente'}
+          </Text>
+          <Text style={styles.headerSubline} numberOfLines={2}>
+            Tudo em um só lugar: agenda, provas, banco e correção.
           </Text>
         </View>
         <TouchableOpacity onPress={onLogout} style={styles.logoutBtn}>
@@ -149,6 +191,33 @@ export default function HomeProfessor({ user, onLogout }) {
           />
         }
       >
+        <Text style={styles.atalhosTitulo}>Atalhos</Text>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.atalhosRow}
+        >
+          {[
+            { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
+            { k: 'corrigirProva', label: 'Corrigir', icon: 'scan-helper', cor: '#00897B' },
+            { k: 'criarProva', label: 'Nova prova', icon: 'file-plus', cor: '#C62828' },
+            { k: 'bancoQuestoes', label: 'Banco', icon: 'database-plus', cor: '#6A1B9A' },
+          ].map((a) => (
+            <TouchableOpacity
+              key={a.k}
+              style={[styles.atalhoChip, { borderColor: `${a.cor}55` }]}
+              onPress={() => setSubtela(a.k)}
+              activeOpacity={0.88}
+            >
+              <View style={[styles.atalhoIconBg, { backgroundColor: `${a.cor}18` }]}>
+                <MaterialCommunityIcons name={a.icon} size={22} color={a.cor} />
+              </View>
+              <Text style={styles.atalhoChipTxt}>{a.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
         <Text style={styles.sectionTitle}>Visão geral</Text>
 
         {loading && !resumo ? (
@@ -156,7 +225,12 @@ export default function HomeProfessor({ user, onLogout }) {
             <ActivityIndicator color={blueTheme.primary} />
           </View>
         ) : (
-          <>
+          <Animated.View
+            style={{
+              opacity: dashOpacity,
+              transform: [{ translateY: dashTranslate }],
+            }}
+          >
             <View style={styles.statsRow}>
               <View style={[styles.statCard, { borderLeftColor: blueTheme.secondary }]}>
                 <MaterialCommunityIcons name="file-document-multiple-outline" size={22} color={blueTheme.secondary} />
@@ -238,7 +312,7 @@ export default function HomeProfessor({ user, onLogout }) {
                 ))
               )}
             </View>
-          </>
+          </Animated.View>
         )}
 
         <Text style={[styles.sectionTitle, { marginTop: 10 }]}>Gestão Acadêmica</Text>
@@ -304,11 +378,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     elevation: 8,
   },
-  welcomeText: { color: '#FFF', fontSize: 14, opacity: 0.8 },
-  userName: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
+  welcomeText: { color: '#FFF', fontSize: 14, opacity: 0.88, fontWeight: '600' },
+  userName: { color: '#FFF', fontSize: 20, fontWeight: 'bold', marginTop: 2 },
+  headerSubline: { color: 'rgba(255,255,255,0.78)', fontSize: 12, marginTop: 8, lineHeight: 17, maxWidth: '92%' },
   logoutBtn: { backgroundColor: 'rgba(255,255,255,0.15)', padding: 10, borderRadius: 12 },
 
   menuContainer: { padding: 20, paddingBottom: 40 },
+
+  atalhosTitulo: { fontSize: 13, fontWeight: '700', color: '#3949AB', marginBottom: 10, letterSpacing: 0.4 },
+  atalhosRow: { paddingBottom: 6, gap: 10, paddingRight: 8 },
+  atalhoChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    marginRight: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#1A237E',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 4,
+      },
+      android: { elevation: 2 },
+    }),
+  },
+  atalhoIconBg: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  atalhoChipTxt: { fontSize: 14, fontWeight: '700', color: '#1A237E' },
+
   sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#555', marginBottom: 12, textTransform: 'uppercase', letterSpacing: 1 },
 
   loadingBox: { paddingVertical: 30, alignItems: 'center' },

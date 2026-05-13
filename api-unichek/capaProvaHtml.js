@@ -90,13 +90,53 @@ function normalizarAlturaImagem(v) {
     return { chave: 'media', px: ALTURAS_IMAGEM.media };
 }
 
-function normalizarImagemSrc(v) {
-    if (!v) return '';
-    const s = String(v).trim();
-    if (!s) return '';
-    if (/^data:image\//i.test(s)) return s;
+function _valorSqlParaTextoImagem(v) {
+    if (v == null || v === undefined) return '';
+    if (typeof Buffer !== 'undefined' && Buffer.isBuffer(v)) {
+        return v.toString('utf8');
+    }
+    if (ArrayBuffer.isView(v)) {
+        return Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('utf8');
+    }
+    return String(v);
+}
+
+/** Infere MIME a partir do prefixo base64 (RFC 4648). */
+function _mimePorPrefixoBase64(b64) {
+    const t = b64.slice(0, 16);
+    if (t.startsWith('/9j/')) return 'image/jpeg';
+    if (t.startsWith('iVBOR')) return 'image/png';
+    if (t.startsWith('R0lGOD')) return 'image/gif';
+    if (t.startsWith('UklGR')) return 'image/webp';
+    return 'image/png';
+}
+
+/**
+ * Coluna `imagem` (data URL, URL http ou base64 cru) + Buffer do driver SQL → URL válida para <img> / React Native.
+ */
+function normalizarImagemQuestaoDb(v) {
+    let s = _valorSqlParaTextoImagem(v).trim().replace(/^\uFEFF/, '');
+    if (!s || /^\[object .+\]$/.test(s)) return '';
     if (/^https?:\/\//i.test(s)) return s;
-    return `data:image/jpeg;base64,${s}`;
+    if (/^data:image\//i.test(s)) {
+        const lo = s.toLowerCase();
+        const marker = ';base64,';
+        const idx = lo.indexOf(marker);
+        if (idx !== -1) {
+            const head = s.slice(0, idx + marker.length);
+            const body = s.slice(idx + marker.length).replace(/\s+/g, '');
+            return head + body;
+        }
+        return s.replace(/\s+/g, '');
+    }
+    const b64 = s.replace(/\s+/g, '');
+    if (!b64.length) return '';
+    if (!/^[A-Za-z0-9+/=_-]+$/.test(b64)) return '';
+    return `data:${_mimePorPrefixoBase64(b64)};base64,${b64}`;
+}
+
+function normalizarImagemSrc(v) {
+    return normalizarImagemQuestaoDb(v);
 }
 
 /** Folha CSS partilhada entre capa e prova completa (para mantermos o mesmo visual). */
@@ -315,26 +355,58 @@ function estiloComum() {
       background: #fff;
       box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
     }
-    .gab-section { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+    .gab-section { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); }
     h2.gabarito {
-      margin: 0 0 4px;
-      font-size: 11px;
+      margin: 0 0 8px;
+      font-size: 15px;
       font-weight: 800;
       color: var(--brand);
       letter-spacing: 0.04em;
     }
-    .instr { font-size: 9px; color: var(--muted); margin: 0 0 7px; line-height: 1.35; }
-    .gab-wrap { display: flex; gap: 10px; align-items: flex-start; }
-    .gab-col { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
-    table.bubbles { width: 100%; border-collapse: collapse; font-size: 9px; }
+    .instr { font-size: 10.5px; color: var(--muted); margin: 0 0 10px; line-height: 1.35; }
+    .gab-wrap { display: flex; gap: 16px; align-items: flex-start; }
+    /** Cantos alinhamento OMR — faixa larga para os quadrados não encostarem nas tabelas nem no tracejado. */
+    .gab-wrap.omr-gab-wrap {
+      position: relative;
+      padding: 10mm 9mm;
+      box-sizing: border-box;
+      border: 1px dashed rgba(30, 58, 95, 0.25);
+      border-radius: 10px;
+      background: linear-gradient(180deg, #fafbff 0%, #fff 100%);
+    }
+    .omr-fid {
+      position: absolute;
+      width: 4.5mm;
+      height: 4.5mm;
+      background: #0f172a;
+      z-index: 1;
+      pointer-events: none;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .omr-fid-tl { left: 0.5mm; top: 0.5mm; }
+    .omr-fid-tr { right: 0.5mm; top: 0.5mm; }
+    .omr-fid-br { right: 0.5mm; bottom: 0.5mm; }
+    .omr-fid-bl { left: 0.5mm; bottom: 0.5mm; }
+    .gab-col {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #fff;
+      position: relative;
+      z-index: 2;
+    }
+    table.bubbles { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     table.bubbles th {
       text-align: center;
       font-weight: 700;
-      padding: 5px 3px;
+      padding: 10px 6px;
       background: var(--brand);
       color: #fff;
       border: 1px solid var(--brand);
-      font-size: 9px;
+      font-size: 12px;
       letter-spacing: 0.04em;
     }
     table.bubbles th:first-child { border-radius: 7px 0 0 0; }
@@ -343,35 +415,35 @@ function estiloComum() {
       border: 1px solid var(--line);
       text-align: center;
       vertical-align: middle;
-      padding: 4px 3px;
+      padding: 9px 6px;
     }
     table.bubbles tbody tr:nth-child(even) td { background: #f8fafc; }
     td.qnum {
       font-weight: 800;
-      width: 24px;
-      font-size: 9px;
+      width: 42px;
+      font-size: 12.5px;
       color: var(--brand);
       background: #f1f5f9 !important;
     }
     td.opt { width: 14.5%; }
     .bubble {
       display: inline-block;
-      width: 10px;
-      height: 10px;
-      border: 1.5px solid #1e293b;
+      width: 20px;
+      height: 20px;
+      border: 2.5px solid #1e293b;
       border-radius: 50%;
       vertical-align: middle;
       background: #fff;
     }
     .bubble-marcada {
       background: #1e293b;
-      box-shadow: inset 0 0 0 2px #fff;
+      box-shadow: inset 0 0 0 3.5px #fff;
       border-color: #0f172a;
     }
-    .lbl { display: block; font-size: 7px; margin-top: 2px; color: var(--muted); font-weight: 600; }
+    .lbl { display: block; font-size: 10.5px; margin-top: 4px; color: var(--muted); font-weight: 600; }
     .legenda-prof {
-      margin-top: 8px;
-      font-size: 9px;
+      margin-top: 12px;
+      font-size: 11px;
       color: var(--brand);
       font-weight: 600;
       text-align: center;
@@ -379,14 +451,14 @@ function estiloComum() {
     }
     .legenda-prof span.amostra {
       display: inline-block;
-      width: 10px;
-      height: 10px;
+      width: 20px;
+      height: 20px;
       border-radius: 50%;
       background: #1e293b;
       vertical-align: middle;
-      margin-right: 4px;
-      box-shadow: inset 0 0 0 2px #fff;
-      border: 1.5px solid #0f172a;
+      margin-right: 6px;
+      box-shadow: inset 0 0 0 3.5px #fff;
+      border: 2.5px solid #0f172a;
     }
     .questoes-wrap { padding: 4px 4px 0; }
     .questao {
@@ -523,12 +595,19 @@ function estiloComum() {
       .blk-hint { margin-bottom: 3px; font-size: 8px; }
       .row-boxes { margin-bottom: 2px; }
       .sq { width: 13px; height: 16px; }
-      .gab-section { margin-top: 8px; padding-top: 6px; }
-      .instr { margin-bottom: 5px; }
-      table.bubbles th { padding: 4px 2px; font-size: 8px; }
-      table.bubbles td { padding: 3px 2px; }
-      .bubble { width: 9px; height: 9px; }
-      .lbl { font-size: 6.5px; margin-top: 1px; }
+      .gab-section { margin-top: 12px; padding-top: 10px; }
+      .instr { margin-bottom: 6px; font-size: 10px; }
+      h2.gabarito { font-size: 13px; margin-bottom: 6px; }
+      table.bubbles { font-size: 11.5px; }
+      table.bubbles th { padding: 8px 5px; font-size: 11px; }
+      table.bubbles td { padding: 7px 5px; }
+      td.qnum { width: 38px; font-size: 11.5px; }
+      .bubble { width: 17px; height: 17px; border-width: 2.5px; }
+      .bubble-marcada { box-shadow: inset 0 0 0 3px #fff; }
+      .lbl { font-size: 9.5px; margin-top: 3px; }
+      .legenda-prof { font-size: 10px; }
+      .legenda-prof span.amostra { width: 17px; height: 17px; box-shadow: inset 0 0 0 3px #fff; }
+      .omr-fid { width: 4mm; height: 4mm; }
       footer { margin-top: 4px; padding-top: 4px; font-size: 7.5px; page-break-before: avoid; }
       .no-print { display: none; }
     }
@@ -594,6 +673,7 @@ function montarBlocoCapa(p, opts) {
         <li>No gabarito, marque <strong>apenas uma</strong> alternativa por questão; preencha o círculo por completo com caneta preta ou azul.</li>
         <li>Evite dobras, borrões ou marcas fora das áreas indicadas — isso prejudica a leitura automática.</li>
         <li>Na foto para correção, mantenha boa luz e enquadre <strong>identificação + gabarito</strong> nítidos e paralelos à câmera.</li>
+        <li>Os <strong>quadrados pretos nos quatro cantos</strong> da área do gabarito ajudam a leitura automática — ficam numa <strong>faixa clara ao redor</strong> das tabelas; não os cubra nem recorte fora da imagem.</li>
       </ul>
     </div>
 
@@ -620,7 +700,11 @@ function montarBlocoCapa(p, opts) {
             ? 'Versão do professor: a bolha preenchida indica a resposta oficial de cada questão.'
             : 'Marque somente a alternativa que considerar correta em cada questão.'}</p>
 
-      <div class="gab-wrap">
+      <div class="gab-wrap omr-gab-wrap" aria-label="Área do gabarito com marcas de alinhamento OMR">
+        <span class="omr-fid omr-fid-tl" aria-hidden="true"></span>
+        <span class="omr-fid omr-fid-tr" aria-hidden="true"></span>
+        <span class="omr-fid omr-fid-br" aria-hidden="true"></span>
+        <span class="omr-fid omr-fid-bl" aria-hidden="true"></span>
         <div class="gab-col">${tableLeft}</div>
         <div class="gab-col">${tableRight}</div>
       </div>
@@ -679,7 +763,7 @@ function montarBlocoQuestoes(questoes, versaoProfessor) {
         const imgSrc = normalizarImagemSrc(q.imagem);
         const altura = normalizarAlturaImagem(q.imagem_altura);
         const imgBloco = imgSrc
-            ? `<div class="qimg-wrap"><img src="${imgSrc}" alt="Imagem da questão ${n}" style="max-height:${altura.px}px" /></div>`
+            ? `<div class="qimg-wrap"><img src="${imgSrc}" alt="Imagem da questão ${n}" style="max-width:100%;width:auto;height:auto;max-height:${altura.px}px;object-fit:contain;display:block;margin:0 auto" /></div>`
             : '';
         return `<div class="questao">
         <p class="qnum-head">Questão ${n}</p>
@@ -787,4 +871,5 @@ module.exports = {
     ALTURAS_IMAGEM,
     normalizarAlturaImagem,
     normalizarImagemSrc,
+    normalizarImagemQuestaoDb,
 };

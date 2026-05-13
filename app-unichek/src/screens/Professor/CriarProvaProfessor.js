@@ -14,12 +14,14 @@ import {
   Modal,
   Linking,
   Image,
+  useWindowDimensions,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
+import { uriImagemQuestao } from '../../utils/imagemQuestao';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
 
@@ -75,7 +77,17 @@ function resumoOpcaoPreview(texto, max = 220) {
   return `${t.slice(0, max)}…`;
 }
 
+/** Alinha com GET /professor/.../pdf-completo?versao= */
+function pdfVersaoQuery(versao) {
+  if (versao === 'professor') return 'professor';
+  if (versao === 'professor_sem_capa') return 'professor_sem_capa';
+  return 'aluno';
+}
+
 export default function CriarProvaProfessor({ user, onBack }) {
+  const { width: windowWidth } = useWindowDimensions();
+  const previewImgMaxW = Math.max(200, Math.min(windowWidth - 56, 520));
+
   const blueTheme = {
     primary: '#1A237E',
     secondary: '#3949AB',
@@ -688,9 +700,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
     if (Platform.OS === 'web') {
       try {
         const baseUrl = await getApiUrl();
-        const url = `${baseUrl.replace(/\/$/, '')}/professor/${pid}/provas/${idProva}/pdf-completo?versao=${
-          versao === 'professor' ? 'professor' : 'aluno'
-        }`;
+        const url = `${baseUrl.replace(/\/$/, '')}/professor/${pid}/provas/${idProva}/pdf-completo?versao=${pdfVersaoQuery(versao)}`;
         const supported = await Linking.canOpenURL(url);
         if (supported) await Linking.openURL(url);
         else Alert.alert('PDF', `Abra no navegador:\n${url}`);
@@ -704,7 +714,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
     try {
       const baseUrl = await getApiUrl();
       const res = await fetch(
-        `${baseUrl}/professor/${pid}/provas/${idProva}/pdf-completo?versao=${versao === 'professor' ? 'professor' : 'aluno'}`,
+        `${baseUrl}/professor/${pid}/provas/${idProva}/pdf-completo?versao=${pdfVersaoQuery(versao)}`,
       );
       const raw = await res.text();
       const ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
@@ -758,8 +768,10 @@ export default function CriarProvaProfessor({ user, onBack }) {
             UTI: Platform.OS === 'ios' ? 'com.adobe.pdf' : undefined,
             dialogTitle:
               versao === 'professor'
-                ? 'Salvar ou compartilhar PDF (professor)'
-                : 'Salvar ou compartilhar PDF (aluno)',
+                ? 'Salvar ou compartilhar PDF (com gabarito na capa)'
+                : versao === 'professor_sem_capa'
+                  ? 'Salvar ou compartilhar PDF (referência — capa em branco)'
+                  : 'Salvar ou compartilhar PDF (sem gabarito — prova)',
           });
         } else {
           Alert.alert('PDF gerado', uri);
@@ -810,8 +822,8 @@ export default function CriarProvaProfessor({ user, onBack }) {
           {questaoCorrente.imagem ? (
             <View style={styles.imgPreviewWrap}>
               <Image
-                source={{ uri: questaoCorrente.imagem }}
-                style={[styles.imgPreview, { height: alturaPx }]}
+                source={{ uri: uriImagemQuestao(questaoCorrente.imagem) || questaoCorrente.imagem }}
+                style={[styles.imgPreview, { height: alturaPx, minHeight: 72 }]}
                 resizeMode="contain"
               />
               <View style={styles.imgPreviewActions}>
@@ -1391,14 +1403,18 @@ export default function CriarProvaProfessor({ user, onBack }) {
                   previewQuestoes.map((q, i) => {
                     const correta = String(q.alternativa_correta || '').toUpperCase().charAt(0);
                     const altPx = alturaParaPx(q.imagem_altura);
+                    const uriImg = q.imagem ? uriImagemQuestao(q.imagem) || q.imagem : null;
                     return (
                       <View key={`q-${i}`} style={styles.previewQuestao}>
                         <Text style={styles.previewQuestaoNum}>Questão {i + 1}</Text>
                         <Text style={styles.previewQuestaoEnun}>{q.enunciado}</Text>
-                        {q.imagem ? (
+                        {uriImg ? (
                           <Image
-                            source={{ uri: q.imagem }}
-                            style={[styles.previewQuestaoImg, { height: altPx }]}
+                            source={{ uri: uriImg }}
+                            style={[
+                              styles.previewQuestaoImg,
+                              { width: previewImgMaxW, maxWidth: '100%', height: altPx, minHeight: 64 },
+                            ]}
                             resizeMode="contain"
                           />
                         ) : null}

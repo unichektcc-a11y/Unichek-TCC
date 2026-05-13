@@ -16,6 +16,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
+import { uriImagemQuestao } from '../../utils/imagemQuestao';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
 
@@ -316,8 +317,8 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
           {questao.imagem ? (
             <View style={styles.imgPreviewWrap}>
               <Image
-                source={{ uri: questao.imagem }}
-                style={[styles.imgPreview, { height: alturaPx }]}
+                source={{ uri: uriImagemQuestao(questao.imagem) || questao.imagem }}
+                style={[styles.imgPreview, { height: alturaPx, minHeight: 72 }]}
                 resizeMode="contain"
               />
               <View style={styles.imgPreviewActions}>
