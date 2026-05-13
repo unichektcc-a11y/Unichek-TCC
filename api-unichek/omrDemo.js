@@ -1,7 +1,7 @@
 /**
- * OMR experimental UniCheck: pré-processamento, fiduciais na capa, homografia opcional.
- * Por linha (questão): cinco colunas A–E no miolo da bolha; regra principal = coluna com maior
- * intensidade de tinta (argmax), com margem mínima. Se incerto, mediana da linha + Otsu/fração escura fundidos.
+ * OMR experimental UniCheck — fluxo análogo a leitores de cartão-resposta (unwrap → grade → ROI → decisão):
+ * homografia por fiduciais; coluna “Q.” calibrada; tinta no miolo; Otsu por linha; fusão de pistas.
+ * Exceção estilo software comercial: duas alternativas muito escuras → "?" + alerta_multi_marca (evita chute).
  */
 const sharp = require('sharp');
 
@@ -32,6 +32,14 @@ const MAX_INT_COL_INK_MIN = 5.2;
 /** max(ink) − min(ink) na linha — todas parecidas → sem marca clara. */
 const MAX_INT_COL_SPREAD_MIN = 2.6;
 
+/** Duas bolhas com tinta alta e parecida → tratar como múltipla marcação (exceção para revisão humana). */
+const MULTI_INK_TOP_MIN = 6.2;
+const MULTI_INK_SEGUNDO_MIN = 5.4;
+const MULTI_INK_RATIO12 = 0.9;
+const MULTI_FRAC_TOP_MIN = 0.055;
+const MULTI_FRAC_SEG_MIN = 0.034;
+const MULTI_FRAC_RATIO12 = 0.8;
+
 /**
  * Limite do maior lado ao carregar a imagem (largura ou altura).
  * Valores baixos aceleram mas somem traço fino / ponto no miolo da bolha — subir melhora leitura em fotos boas.
@@ -52,10 +60,20 @@ const RECT_Y0 = 0.07;
 const RECT_Y1 = 0.94;
 
 /** Miolo da bolha (evita contorno circular impresso). Frações dentro da célula A–E. */
-const CORE_X0 = 0.4;
-const CORE_X1 = 0.6;
-const CORE_Y0 = 0.32;
-const CORE_Y1 = 0.68;
+const CORE_X0 = 0.38;
+const CORE_X1 = 0.62;
+const CORE_Y0 = 0.3;
+const CORE_Y1 = 0.7;
+
+/**
+ * Fração da largura do painel (uma tabela) reservada à coluna "Q." antes de A–E.
+ * Na capa HTML `td.qnum` é ~42px fixos — em % da tabela costuma ser ~10–14%; 0.165 deslocava as bolhas.
+ */
+const QNUM_FRAC_PANEL_DEFAULT = 0.095;
+/** Candidatos na auto-calibração — incluir frações menores evita “puxar” A–E para a direita (leitura fantasma em B). */
+const QNUM_FRAC_SWEEP = [0.055, 0.068, 0.08, 0.092, 0.105, 0.118, 0.132, 0.148, 0.165];
+/** Recorte vertical dentro de cada faixa de linha (menos = mais miolo da célula, menos borda). */
+const ROW_PAD_DEFAULT = 0.074;
 
 // --- Pré-processamento -------------------------------------------------------
 
@@ -71,6 +89,23 @@ async function carregarGreyNormalizado(imageBuffer, maxLado) {
         })
         .greyscale()
         .normalize()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+    return { data, w: info.width, h: info.height };
+}
+
+/** Cinza linear (sem normalize) — fotos com boa luz preservam contraste marca vs papel; normalize pode “aplainar” demais. */
+async function carregarGreyLinear(imageBuffer, maxLado) {
+    const { data, info } = await sharp(imageBuffer)
+        .rotate()
+        .resize({
+            width: maxLado,
+            height: maxLado,
+            fit: 'inside',
+            withoutEnlargement: false,
+            kernel: sharp.kernel.lanczos3,
+        })
+        .greyscale()
         .raw()
         .toBuffer({ resolveWithObject: true });
     return { data, w: info.width, h: info.height };
@@ -599,6 +634,45 @@ function mediana5(a, b, c, d, e) {
     return arr[2];
 }
 
+function inkPorColuna(statsArr) {
+    return statsArr.map(
+        (s) => PESO_MEDIA_INK * (255 - s.mean) + PESO_PERC_INK * (255 - s.pEsc),
+    );
+}
+
+function haMultiMarcaInkOuFrac(ink, frac) {
+    const inkS = [...ink].sort((a, b) => b - a);
+    if (
+        inkS[0] >= MULTI_INK_TOP_MIN &&
+        inkS[1] >= MULTI_INK_SEGUNDO_MIN &&
+        inkS[1] >= inkS[0] * MULTI_INK_RATIO12
+    ) {
+        return true;
+    }
+    const fS = [...frac].sort((a, b) => b - a);
+    if (
+        fS[0] >= MULTI_FRAC_TOP_MIN &&
+        fS[1] >= MULTI_FRAC_SEG_MIN &&
+        fS[1] >= fS[0] * MULTI_FRAC_RATIO12
+    ) {
+        return true;
+    }
+    return false;
+}
+
+/** Força "?" e flag quando há evidência de duas marcações fortes (padrão OMR profissional). */
+function enriquecerLinhaComMultiMarca(statsArr, frac, res) {
+    if (!haMultiMarcaInkOuFrac(inkPorColuna(statsArr), frac)) {
+        return { ...res, alerta_multi_marca: false };
+    }
+    return {
+        ...res,
+        escolhida: '?',
+        certeza: false,
+        alerta_multi_marca: true,
+    };
+}
+
 /** Histograma + média no miolo da célula (sem contorno da bolha vazia). */
 function statsBolhaColuna(data, w, h, x0, y0, x1, y1) {
     const ix0 = Math.max(0, Math.floor(x0));
@@ -629,9 +703,7 @@ function statsBolhaColuna(data, w, h, x0, y0, x1, y1) {
  * Exige margem entre 1ª e 2ª e spread na linha; senão "?" e o chamador tenta mediana+Otsu.
  */
 function decidirLetraColunaMaisIntensa(statsArr) {
-    const ink = statsArr.map(
-        (s) => PESO_MEDIA_INK * (255 - s.mean) + PESO_PERC_INK * (255 - s.pEsc),
-    );
+    const ink = inkPorColuna(statsArr);
     const idxSorted = [0, 1, 2, 3, 4].sort((a, b) => ink[b] - ink[a]);
     const bestIdx = idxSorted[0];
     const secondIdx = idxSorted[1];
@@ -670,9 +742,7 @@ function decidirLetraColunaMaisIntensa(statsArr) {
  * Compara as 5 colunas entre si: bolha vazia deixa todas parecidas → sem pico → "?" (não chuta A–E).
  */
 function decidirLetraPorLinha(statsArr) {
-    const ink = statsArr.map(
-        (s) => PESO_MEDIA_INK * (255 - s.mean) + PESO_PERC_INK * (255 - s.pEsc),
-    );
+    const ink = inkPorColuna(statsArr);
     const med = mediana5(ink[0], ink[1], ink[2], ink[3], ink[4]);
     const rel = ink.map((v) => v - med);
     const idxSorted = [0, 1, 2, 3, 4].sort((a, b) => rel[b] - rel[a]);
@@ -781,8 +851,9 @@ function mergeLinhaOmrMedianaFracao(resInk, resFrac) {
 
 /**
  * Lê uma linha A–E: primeiro coluna de maior tinta; se ambíguo, fusão mediana + fração escura (Otsu).
+ * @param {number} [qnumFrac] fração do painel para coluna Q. (resto = A–E)
  */
-function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f) {
+function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f, qnumFrac = QNUM_FRAC_PANEL_DEFAULT) {
     const xP0 = Math.floor(w * xPanel0f);
     const xP1 = Math.floor(w * xPanel1f);
     const y0 = Math.floor(h * y0f);
@@ -793,6 +864,7 @@ function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f) {
             contrast: 0,
             certeza: false,
             ratio: 0,
+            alerta_multi_marca: false,
             leituras: LETRAS.map((L) => ({
                 letra: L,
                 media: 255,
@@ -804,7 +876,8 @@ function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f) {
         };
     }
     const panelW = xP1 - xP0;
-    const qnumW = Math.max(1, Math.floor(panelW * 0.165));
+    const qf = Math.min(0.28, Math.max(0.06, Number(qnumFrac) || QNUM_FRAC_PANEL_DEFAULT));
+    const qnumW = Math.max(1, Math.floor(panelW * qf));
     const bx0 = xP0 + qnumW;
     const bx1 = xP1;
     const rowH = y1 - y0;
@@ -832,10 +905,46 @@ function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f) {
         frac.push(fractionBelowThr(dataRaw, w, ix0, yCore0, ix1, yCore1, thrRow));
     }
     const resMax = decidirLetraColunaMaisIntensa(statsArr);
-    if (resMax.escolhida !== '?') return resMax;
+    if (resMax.escolhida !== '?') return enriquecerLinhaComMultiMarca(statsArr, frac, resMax);
     const resInk = decidirLetraPorLinha(statsArr);
     const resFrac = decidirLetraPorFracaoEscura(frac);
-    return mergeLinhaOmrMedianaFracao(resInk, resFrac);
+    return enriquecerLinhaComMultiMarca(statsArr, frac, mergeLinhaOmrMedianaFracao(resInk, resFrac));
+}
+
+/** Pula o `<thead>` escuro da tabela de bolhas: ~1 linha de altura, limitado a 13% da faixa. */
+function yTopoCorpoBolhas(yg0, yg1, n) {
+    const span = yg1 - yg0;
+    if (span <= 0) return yg0;
+    const leftN = Math.ceil(n / 2);
+    const rightN = n - leftN;
+    const maxRows = Math.max(leftN, rightN, 1);
+    const umaLinha = span / maxRows;
+    const skip = Math.min(umaLinha * 1.05, span * 0.13);
+    return yg0 + skip;
+}
+
+/** Soma picos na distribuição de tinta (margem + “pico” vs uniforme) — calibra coluna Q. sem favorecer alinhamento errado. */
+function pontuacaoGradeLeituras(leituras) {
+    if (!Array.isArray(leituras) || leituras.length === 0) return -1;
+    let s = 0;
+    for (const row of leituras) {
+        const L = row?.leituras;
+        if (!Array.isArray(L) || L.length < 5) continue;
+        const raw = L.map((x) => Math.max(0, Number(x.ink) || 0));
+        const sumInk = raw.reduce((a, b) => a + b, 0) + 1e-6;
+        const p = raw.map((v) => v / sumInk);
+        let ent = 0;
+        for (const pi of p) {
+            if (pi > 1e-10) ent -= pi * Math.log(pi);
+        }
+        const entMax = Math.log(5);
+        const picagem = entMax - ent;
+        const sorted = [...raw].sort((a, b) => b - a);
+        s += (sorted[0] - sorted[1]) * 0.45;
+        s += picagem * 2.8;
+        s += (Number(row.contrast) || 0) * 0.12;
+    }
+    return s;
 }
 
 function montarGrade(
@@ -849,24 +958,42 @@ function montarGrade(
     rightX1,
     yg0,
     yg1,
-    rowPad = 0.082,
+    rowPad = ROW_PAD_DEFAULT,
+    qnumFrac = QNUM_FRAC_PANEL_DEFAULT,
 ) {
+    const yTop = yTopoCorpoBolhas(yg0, yg1, n);
     const leftN = Math.ceil(n / 2);
     const rightN = n - leftN;
     const out = [];
+    const spanBody = yg1 - yTop;
     for (let i = 0; i < leftN; i++) {
-        const rowH = (yg1 - yg0) / leftN;
-        const y0f = yg0 + i * rowH + rowH * rowPad;
-        const y1f = yg0 + (i + 1) * rowH - rowH * rowPad;
-        out.push(lerLinhaBolhasRegiao(data, w, h, leftX0, leftX1, y0f, y1f));
+        const rowH = spanBody / leftN;
+        const y0f = yTop + i * rowH + rowH * rowPad;
+        const y1f = yTop + (i + 1) * rowH - rowH * rowPad;
+        out.push(lerLinhaBolhasRegiao(data, w, h, leftX0, leftX1, y0f, y1f, qnumFrac));
     }
     for (let i = 0; i < rightN; i++) {
-        const rowH = (yg1 - yg0) / rightN;
-        const y0f = yg0 + i * rowH + rowH * rowPad;
-        const y1f = yg0 + (i + 1) * rowH - rowH * rowPad;
-        out.push(lerLinhaBolhasRegiao(data, w, h, rightX0, rightX1, y0f, y1f));
+        const rowH = spanBody / rightN;
+        const y0f = yTop + i * rowH + rowH * rowPad;
+        const y1f = yTop + (i + 1) * rowH - rowH * rowPad;
+        out.push(lerLinhaBolhasRegiao(data, w, h, rightX0, rightX1, y0f, y1f, qnumFrac));
     }
     return out;
+}
+
+/** Para um enquadramento vertical fixo, testa várias larguras da coluna Q. e fica com a grade mais “legível”. */
+function melhorGradeComQnumSweep(data, w, h, n, leftX0, leftX1, rightX0, rightX1, yg0, yg1, rowPad = ROW_PAD_DEFAULT) {
+    let melhor = null;
+    let melhorP = -1;
+    for (const qf of QNUM_FRAC_SWEEP) {
+        const g = montarGrade(data, w, h, n, leftX0, leftX1, rightX0, rightX1, yg0, yg1, rowPad, qf);
+        const p = pontuacaoGradeLeituras(g);
+        if (p > melhorP) {
+            melhorP = p;
+            melhor = g;
+        }
+    }
+    return melhor || montarGrade(data, w, h, n, leftX0, leftX1, rightX0, rightX1, yg0, yg1, rowPad, QNUM_FRAC_PANEL_DEFAULT);
 }
 
 function melhorCandidatoY(data, w, h, n, leftX0, leftX1, rightX0, rightX1, candidatos) {
@@ -875,8 +1002,11 @@ function melhorCandidatoY(data, w, h, n, leftX0, leftX1, rightX0, rightX1, candi
     let label = '';
     for (const [yg0, yg1] of candidatos) {
         if (yg1 <= yg0) continue;
-        const leituras = montarGrade(data, w, h, n, leftX0, leftX1, rightX0, rightX1, yg0, yg1);
-        const score = leituras.reduce((s, q) => s + q.contrast + (q.certeza ? 2.5 : 0) + (q.ratio || 0) * 0.5, 0);
+        const leituras = melhorGradeComQnumSweep(data, w, h, n, leftX0, leftX1, rightX0, rightX1, yg0, yg1);
+        const pCalib = pontuacaoGradeLeituras(leituras);
+        const score =
+            leituras.reduce((s, q) => s + q.contrast + (q.certeza ? 2.5 : 0) + (q.ratio || 0) * 0.5, 0) +
+            pCalib * 0.06;
         if (score > melhorScore) {
             melhorScore = score;
             melhor = leituras;
@@ -912,6 +1042,8 @@ async function analisarLinhaBolhasDemo(imageBuffer) {
             escolhida: '?',
             contrast: 0,
             certeza: false,
+            ratio: 0,
+            alerta_multi_marca: false,
             leituras: LETRAS.map((L) => ({
                 letra: L,
                 media: 255,
@@ -936,13 +1068,18 @@ async function analisarLinhaBolhasDemo(imageBuffer) {
 async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
     const n = Math.min(Math.max(Number(numQuestoes) || 1, 1), 50);
     const maxLado = MAX_LADO_OMR_CAPA;
-    const { data, w, h } = await carregarGreyNormalizado(imageBuffer, maxLado);
+    const greyNorm = await carregarGreyNormalizado(imageBuffer, maxLado);
+    const greyLin = await carregarGreyLinear(imageBuffer, maxLado);
+    const data = greyLin.data;
+    const w = greyLin.w;
+    const h = greyLin.h;
+    const mesmasDim = greyNorm.w === greyLin.w && greyNorm.h === greyLin.h;
 
     const previewEntrada = await cinzaRawParaPreviewJpeg(
         data,
         w,
         h,
-        'O que o servidor analisa após girar + limitar o maior lado (cinza + normalização)',
+        'Cinza após girar + limitar o maior lado (linear, sem esticar histograma) — base da leitura das bolhas',
     );
 
     const basePreview = {
@@ -963,10 +1100,17 @@ async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
     ];
 
     let previewRetificadoOpcional = null;
-    const hom = tentarHomografia(data, w, h);
+    const hom = tentarHomografia(greyNorm.data, greyNorm.w, greyNorm.h);
     if (hom && hom.warped) {
+        let warpedLeitura = hom.warped;
+        if (mesmasDim) {
+            const Hinv = invert3x3(hom.H);
+            if (Hinv) {
+                warpedLeitura = warpPerspectiveGrey(greyLin.data, greyLin.w, greyLin.h, Hinv, OUT_W, OUT_H);
+            }
+        }
         previewRetificadoOpcional = await cinzaRawParaPreviewJpeg(
-            hom.warped,
+            warpedLeitura,
             hom.w,
             hom.h,
             'Após retificar pelos fiduciais (tamanho fixo para leitura da grade)',
@@ -976,7 +1120,7 @@ async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
             },
         );
         const { leituras, label } = melhorCandidatoY(
-            hom.warped,
+            warpedLeitura,
             hom.w,
             hom.h,
             n,
@@ -994,7 +1138,7 @@ async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
                 y_grid_escolhido: label,
                 omr_metodo: 'homografia_fiduciais',
                 omr_detalhe:
-                    'Quatro marcas escuras nos cantos; leitura com duas pistas (mediana da linha + Otsu/fração escura) fundidas por questão.',
+                    'Fiduciais em imagem normalizada; retificação no cinza linear; coluna Q. por busca; por questão: tinta máx., mediana + Otsu; duas marcas fortes → ? (alerta_multi_marca).',
                 omr_preview: {
                     ...basePreview,
                     retificado: previewRetificadoOpcional,
@@ -1026,7 +1170,7 @@ async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
         rightX1,
         fbY,
     );
-    const final = melhor || montarGrade(data, w, h, n, leftX0, leftX1, rightX0, rightX1, 0.26, 0.8);
+    const final = melhor || melhorGradeComQnumSweep(data, w, h, n, leftX0, leftX1, rightX0, rightX1, 0.26, 0.8);
     return {
         questoes: final,
         largura: w,
@@ -1034,7 +1178,7 @@ async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
         y_grid_escolhido: melhorYLabel || '26–80% (fallback)',
         omr_metodo: 'grade_fixa',
         omr_detalhe:
-            'Grade na imagem original; por questão: coluna mais escura; se incerto, mediana + Otsu/fração escura. Prefira capa com fiduciais e foto nítida.',
+            'Grade na imagem original; cinza linear; coluna Q. por busca; tinta + mediana + Otsu; duas marcas fortes → ? (revisão). Prefira fiduciais e foto nítida.',
         omr_preview: {
             ...basePreview,
             retificado: previewRetificadoOpcional,

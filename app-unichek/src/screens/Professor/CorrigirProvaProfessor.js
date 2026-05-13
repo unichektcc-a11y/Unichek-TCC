@@ -82,7 +82,7 @@ function leiturasFromOmrQuestoes(questoes, expectedLen) {
     const raw = String(q?.leitura ?? '?').trim().toUpperCase();
     const ch = raw.charAt(0);
     leituras[i] = 'ABCDE'.includes(ch) ? ch : '?';
-    certezas[i] = q?.certeza !== false;
+    certezas[i] = q?.certeza !== false && !q?.alerta_multi_marca;
   });
   return { leituras, certezas };
 }
@@ -263,6 +263,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   const [enviando, setEnviando] = useState(false);
   const [ultimoResultado, setUltimoResultado] = useState(null);
   const cameraRef = useRef(null);
+  const previewOmrBusyRef = useRef(false);
   const [camModal, setCamModal] = useState(false);
   const [camReady, setCamReady] = useState(false);
   const [fotoCapturando, setFotoCapturando] = useState(false);
@@ -270,6 +271,12 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   const [camPreviewLayout, setCamPreviewLayout] = useState({ w: 0, h: 0 });
   const [gabaritoOficial, setGabaritoOficial] = useState([]);
   const [gabaritoOficialLoad, setGabaritoOficialLoad] = useState(false);
+  /** Resposta do último POST /omr-teste a partir da câmera (prévia automática a cada 1 s no modal). */
+  const [liveOmrResult, setLiveOmrResult] = useState(null);
+  /** Erro da última tentativa de prévia (não dispara alerta a cada segundo). */
+  const [liveOmrPollErro, setLiveOmrPollErro] = useState(null);
+  /** Indica envio da prévia em curso (não bloqueia o obturador). */
+  const [liveOmrEnviando, setLiveOmrEnviando] = useState(false);
 
   const pid = numId(user?.id);
   const pidOk = Number.isFinite(pid);
@@ -298,6 +305,11 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   useEffect(() => {
     if (!camModal) setCamPreviewLayout({ w: 0, h: 0 });
   }, [camModal]);
+
+  useEffect(() => {
+    setLiveOmrResult(null);
+    setLiveOmrPollErro(null);
+  }, [provaSel?.id]);
 
   useEffect(() => {
     if (!pidOk || !provaSel?.id) {
@@ -337,6 +349,41 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     return leiturasFromOmrQuestoes(ultimoResultado?.questoes, len);
   }, [gabaritoOficial, ultimoResultado]);
 
+  const leituraPreviaCamera = useMemo(() => {
+    const len = gabaritoOficial.length;
+    if (!len) return { leituras: [], certezas: [] };
+    return leiturasFromOmrQuestoes(liveOmrResult?.questoes, len);
+  }, [gabaritoOficial, liveOmrResult]);
+
+  const postOmrTesteJson = useCallback(
+    async (base64SemPrefixo, mime) => {
+      const idProva = numId(provaSel?.id);
+      if (!pidOk || !Number.isFinite(idProva)) {
+        throw new Error('Escolha uma prova na tela principal.');
+      }
+      const baseUrl = await getApiUrl();
+      const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
+      const mimeFix = mime && String(mime).startsWith('image/') ? mime : 'image/jpeg';
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ imagem: `data:${mimeFix};base64,${base64SemPrefixo}` }),
+      });
+      const raw = await res.text();
+      let data = {};
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        throw new Error(`Resposta não JSON (HTTP ${res.status}).`);
+      }
+      if (!data.success) {
+        throw new Error(data.message || `Erro HTTP ${res.status}`);
+      }
+      return data;
+    },
+    [pid, pidOk, provaSel?.id],
+  );
+
   const pedirCamera = async () => {
     const perm = cameraPermission?.granted ? cameraPermission : await requestCameraPermission();
     if (!perm?.granted) {
@@ -344,8 +391,50 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       return;
     }
     setCamReady(false);
+    setLiveOmrResult(null);
+    setLiveOmrPollErro(null);
     setCamModal(true);
   };
+
+  const rodarPreviewOmrCamera = useCallback(async () => {
+    if (!cameraRef.current || !camReady) return;
+    if (!provaSel || !pidOk) return;
+    if (previewOmrBusyRef.current) return;
+    previewOmrBusyRef.current = true;
+    setLiveOmrEnviando(true);
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        base64: true,
+        quality: 0.52,
+        shutterSound: false,
+      });
+      const b64 = photo?.base64;
+      if (!b64) return;
+      const data = await postOmrTesteJson(b64, photo?.mimeType || 'image/jpeg');
+      setLiveOmrResult(data);
+      setLiveOmrPollErro(null);
+    } catch (e) {
+      setLiveOmrPollErro(e?.message || 'Falha na prévia OMR');
+    } finally {
+      previewOmrBusyRef.current = false;
+      setLiveOmrEnviando(false);
+    }
+  }, [camReady, provaSel, pidOk, postOmrTesteJson]);
+
+  const OMR_PREVIA_INTERVALO_MS = 1000;
+
+  useEffect(() => {
+    if (!camModal || !camReady || !provaSel || !pidOk) return undefined;
+    const id = setInterval(() => {
+      void rodarPreviewOmrCamera();
+    }, OMR_PREVIA_INTERVALO_MS);
+    void rodarPreviewOmrCamera();
+    return () => clearInterval(id);
+  }, [camModal, camReady, provaSel?.id, pidOk, rodarPreviewOmrCamera]);
+
+  useEffect(() => {
+    if (!camModal) previewOmrBusyRef.current = false;
+  }, [camModal]);
 
   const tirarFotoComGuiaOmr = async () => {
     if (!cameraRef.current || !camReady) return;
@@ -357,6 +446,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
         setFotoMime(photo.mimeType || 'image/jpeg');
         setFotoBase64(photo.base64 || null);
         setUltimoResultado(null);
+        setLiveOmrResult(null);
+        setLiveOmrPollErro(null);
         setCamModal(false);
       }
     } catch (e) {
@@ -397,18 +488,12 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     setEnviando(true);
     setUltimoResultado(null);
     try {
-      const baseUrl = await getApiUrl();
-      const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
-
-      let res;
+      let data;
       if (fotoBase64) {
-        const mime = fotoMime && fotoMime.startsWith('image/') ? fotoMime : 'image/jpeg';
-        res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ imagem: `data:${mime};base64,${fotoBase64}` }),
-        });
+        data = await postOmrTesteJson(fotoBase64, fotoMime);
       } else {
+        const baseUrl = await getApiUrl();
+        const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
         const form = new FormData();
         const nomeArq = fotoUri.split('/').pop() || 'cartao.jpg';
         const ext = fotoMime === 'image/png' ? 'png' : 'jpg';
@@ -417,20 +502,18 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           name: nomeArq.includes('.') ? nomeArq : `cartao.${ext}`,
           type: fotoMime || 'image/jpeg',
         });
-        res = await fetch(url, { method: 'POST', body: form });
-      }
-
-      const raw = await res.text();
-      let data = {};
-      try {
-        data = raw ? JSON.parse(raw) : {};
-      } catch {
-        Alert.alert('Servidor', `Resposta não JSON (HTTP ${res.status}).`);
-        return;
-      }
-      if (!data.success) {
-        Alert.alert('Análise', data.message || `Erro HTTP ${res.status}`);
-        return;
+        const res = await fetch(url, { method: 'POST', body: form });
+        const raw = await res.text();
+        try {
+          data = raw ? JSON.parse(raw) : {};
+        } catch {
+          Alert.alert('Servidor', `Resposta não JSON (HTTP ${res.status}).`);
+          return;
+        }
+        if (!data.success) {
+          Alert.alert('Análise', data.message || `Erro HTTP ${res.status}`);
+          return;
+        }
       }
       setUltimoResultado(data);
     } catch (e) {
@@ -628,6 +711,12 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                   {ultimoResultado.questoes_sem_marca_detectada} questão(ões) sem marca detectada (?).
                 </Text>
               ) : null}
+              {(ultimoResultado.questoes_multi_marca ?? 0) > 0 ? (
+                <Text style={styles.resultLinhaAviso}>
+                  {ultimoResultado.questoes_multi_marca} questão(ões) com possíveis múltiplas marcações — conferir
+                  folha (tratadas como ?).
+                </Text>
+              ) : null}
 
               {ultimoResultado.omr_preview?.entrada?.imagem ? (
                 <View style={styles.previewOmrWrap}>
@@ -654,22 +743,24 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                     <View key={q.ordem} style={styles.questaoRow}>
                       <Text style={styles.questaoOrdem}>Q{q.ordem}</Text>
                       <Text style={styles.questaoDet}>
-                        {q.leitura === '?'
-                          ? 'sem marca detectada (?)'
-                          : `leu ${q.leitura}`}
+                        {q.alerta_multi_marca
+                          ? 'possíveis múltiplas marcas (?)'
+                          : q.leitura === '?'
+                            ? 'sem marca detectada (?)'
+                            : `leu ${q.leitura}`}
                         {!q.certeza ? ' (incerta)' : ''} · gabarito {q.gabarito}
                       </Text>
                       <Text
                         style={[
                           styles.questaoFlag,
-                          q.leitura === '?' || !q.certeza
+                          q.leitura === '?' || !q.certeza || q.alerta_multi_marca
                             ? styles.questaoIncerto
                             : q.acertou
                               ? styles.questaoOk
                               : styles.questaoErr,
                         ]}
                       >
-                        {q.leitura === '?' || !q.certeza ? '…' : q.acertou ? '✓' : '✗'}
+                        {q.leitura === '?' || !q.certeza || q.alerta_multi_marca ? '…' : q.acertou ? '✓' : '✗'}
                       </Text>
                     </View>
                   ))}
@@ -704,39 +795,64 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
         <SafeAreaView style={styles.camModalRoot} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.camInstrWrap}>
             <Text style={styles.camInstr}>
-              Alinhe os quadrados pretos da capa com os quadrados escuros do guia (cantos da moldura amarela). Afaste um
-              pouco se precisar — o importante é os quatro cantos baterem com a folha.
+              Alinhe os quadrados pretos da capa com os cantos do guia amarelo. A prévia OMR é enviada ao servidor
+              automaticamente a cada 1 segundo e aparece no mini gabarito (prova selecionada e internet).
             </Text>
+            {liveOmrPollErro ? <Text style={styles.camInstrErro}>{liveOmrPollErro}</Text> : null}
           </View>
           {gabaritoOficial.length > 0 ? (
-            <View style={styles.camGabaritoStrip}>
-              <Text style={styles.camGabaritoStripTit}>Oficial · leitura (última análise)</Text>
-              <View style={styles.camGabaritoStack}>
-                <View style={styles.camGabaritoBlock}>
-                  <ScrollView
-                    style={styles.camGabaritoScroll}
-                    nestedScrollEnabled
-                    showsVerticalScrollIndicator={false}
-                  >
-                    <MiniGabaritoCorretoPreview alternativas={gabaritoOficial} compact />
-                  </ScrollView>
-                </View>
-                <View style={styles.camGabaritoBlock}>
-                  <ScrollView
-                    style={styles.camGabaritoScroll}
-                    nestedScrollEnabled
-                    showsVerticalScrollIndicator={false}
-                  >
-                    {Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0 ? (
-                      <MiniGabaritoCorretoPreview
-                        alternativas={leituraNaFoto.leituras}
-                        certezas={leituraNaFoto.certezas}
-                        compact
-                      />
+            <View style={styles.camGabaritoCardWrap}>
+              <View style={[styles.gabPrevCard, styles.camGabaritoCard]}>
+                <Text style={styles.gabPrevCardTit}>Gabarito</Text>
+                <View style={styles.gabPrevStack}>
+                  <View style={styles.gabPrevBlock}>
+                    <Text style={styles.gabPrevHalfTit}>Oficial (cadastro)</Text>
+                    <ScrollView
+                      style={styles.gabPrevHalfScroll}
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator
+                    >
+                      <MiniGabaritoCorretoPreview alternativas={gabaritoOficial} compact={false} />
+                    </ScrollView>
+                  </View>
+                  <View style={styles.gabPrevBlock}>
+                    <Text style={[styles.gabPrevHalfTit, styles.gabPrevHalfTitRead]}>
+                      {liveOmrResult
+                        ? `Prévia (câmera agora)${liveOmrEnviando ? ' · atualizando…' : ''}`
+                        : 'Leitura na foto (app)'}
+                    </Text>
+                    {liveOmrResult && leituraPreviaCamera.leituras.length > 0 ? (
+                      <ScrollView
+                        style={styles.gabPrevHalfScroll}
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator
+                      >
+                        <MiniGabaritoCorretoPreview
+                          alternativas={leituraPreviaCamera.leituras}
+                          certezas={leituraPreviaCamera.certezas}
+                          compact={false}
+                        />
+                      </ScrollView>
+                    ) : Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0 ? (
+                      <ScrollView
+                        style={styles.gabPrevHalfScroll}
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator
+                      >
+                        <MiniGabaritoCorretoPreview
+                          alternativas={leituraNaFoto.leituras}
+                          certezas={leituraNaFoto.certezas}
+                          compact={false}
+                        />
+                      </ScrollView>
                     ) : (
-                      <Text style={styles.camGabaritoMiniHint}>Analise na tela principal para ver a leitura.</Text>
+                      <Text style={styles.gabPrevPlaceholder}>
+                        {!provaSel || !pidOk
+                          ? 'Selecione uma prova na tela principal para ativar a prévia automática.'
+                          : 'Aguarde: a prévia atualiza a cada 1 s com o enquadramento atual da câmera.'}
+                      </Text>
                     )}
-                  </ScrollView>
+                  </View>
                 </View>
               </View>
             </View>
@@ -753,6 +869,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
               style={StyleSheet.absoluteFill}
               facing="back"
               mode="picture"
+              flash="off"
+              animateShutter={false}
               onCameraReady={() => setCamReady(true)}
             />
             {omrCamGuide ? <OmrCameraGuideOverlay {...omrCamGuide} /> : null}
@@ -766,18 +884,20 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
             >
               <Text style={styles.camBarBtnTxt}>Cancelar</Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.camShutter, (!camReady || fotoCapturando) && styles.camShutterDisabled]}
-              onPress={tirarFotoComGuiaOmr}
-              disabled={!camReady || fotoCapturando}
-              accessibilityLabel="Capturar foto"
-            >
-              {fotoCapturando ? (
-                <ActivityIndicator color="#1A237E" />
-              ) : (
-                <MaterialCommunityIcons name="camera" size={32} color="#1A237E" />
-              )}
-            </TouchableOpacity>
+            <View style={styles.camBarCenter}>
+              <TouchableOpacity
+                style={[styles.camShutter, (!camReady || fotoCapturando) && styles.camShutterDisabled]}
+                onPress={tirarFotoComGuiaOmr}
+                disabled={!camReady || fotoCapturando}
+                accessibilityLabel="Capturar foto"
+              >
+                {fotoCapturando ? (
+                  <ActivityIndicator color="#1A237E" />
+                ) : (
+                  <MaterialCommunityIcons name="camera" size={32} color="#1A237E" />
+                )}
+              </TouchableOpacity>
+            </View>
             <View style={{ width: 88 }} />
           </View>
         </SafeAreaView>
@@ -923,6 +1043,13 @@ const styles = StyleSheet.create({
   camModalRoot: { flex: 1, backgroundColor: '#000' },
   camInstrWrap: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10 },
   camInstr: { color: '#fff', fontSize: 14, textAlign: 'center', lineHeight: 21 },
+  camInstrErro: {
+    color: '#FFAB91',
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 8,
+    lineHeight: 18,
+  },
   camPreviewWrap: { flex: 1, backgroundColor: '#000' },
   camBar: {
     flexDirection: 'row',
@@ -936,6 +1063,12 @@ const styles = StyleSheet.create({
   },
   camBarBtn: { paddingVertical: 10, paddingHorizontal: 8, minWidth: 88 },
   camBarBtnTxt: { color: '#FFEB3B', fontSize: 16, fontWeight: '600' },
+  camBarCenter: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   camShutter: {
     width: 64,
     height: 64,
@@ -1018,23 +1151,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF6C00',
     borderColor: '#FFF3E0',
   },
-  camGabaritoStrip: {
-    backgroundColor: '#121826',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#263238',
+  camGabaritoCardWrap: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 4,
+    flexShrink: 0,
+    backgroundColor: '#000',
   },
-  camGabaritoStack: { flexDirection: 'column', gap: 8, maxHeight: 200 },
-  camGabaritoBlock: { width: '100%' },
-  camGabaritoMiniHint: { color: '#90A4AE', fontSize: 10, lineHeight: 14, paddingVertical: 6 },
-  camGabaritoScroll: { maxHeight: 96 },
-  camGabaritoStripTit: {
-    color: '#ECEFF1',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    marginBottom: 6,
-    textTransform: 'uppercase',
+  camGabaritoCard: {
+    marginBottom: 0,
+    marginTop: 0,
   },
 });

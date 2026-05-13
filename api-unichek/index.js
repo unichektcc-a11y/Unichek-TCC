@@ -802,6 +802,7 @@ app.post(
             const capa = await analisarGabaritoCapaDemo(imageBuffer, n);
             const omrPorQuestao = capa.questoes || [];
             let acertos = 0;
+            let questoesMultiMarca = 0;
             const questoes = [];
             for (let i = 0; i < n; i++) {
                 const omr = omrPorQuestao[i] || {
@@ -809,10 +810,12 @@ app.post(
                     contrast: 0,
                     certeza: false,
                     leituras: [],
+                    alerta_multi_marca: false,
                 };
                 const leu = omr.escolhida;
                 const gab = gabs[i];
                 const cert = !!omr.certeza;
+                if (omr.alerta_multi_marca) questoesMultiMarca += 1;
                 const leituraValida = leu && leu !== '?' && LETRAS_QUESTAO.includes(String(leu).toUpperCase().charAt(0));
                 const acertou = cert && leituraValida && String(leu).toUpperCase().charAt(0) === gab;
                 if (acertou) acertos += 1;
@@ -825,6 +828,7 @@ app.post(
                     contrast: omr.contrast,
                     ratio: omr.ratio,
                     leituras: omr.leituras,
+                    alerta_multi_marca: !!omr.alerta_multi_marca,
                 });
             }
             const notaZeroDez = n > 0 ? Math.round((acertos / n) * 1000) / 100 : 0;
@@ -833,7 +837,7 @@ app.post(
             const acertosConfiaveis = confiaveis.filter((q) => q.acertou).length;
             const notaConfiavelZeroDez =
                 totalConfiaveis > 0 ? Math.round((acertosConfiaveis / totalConfiaveis) * 1000) / 100 : null;
-            const semLeitura = questoes.filter((q) => q.leitura === '?').length;
+            const semLeitura = questoes.filter((q) => q.leitura === '?' && !q.alerta_multi_marca).length;
             const q1 = questoes[0];
             const avisoUso =
                 'Leitura automática experimental: não use como nota oficial sem conferência humana. ' +
@@ -851,6 +855,7 @@ app.post(
                 acertos_leituras_confiaveis: acertosConfiaveis,
                 nota_confiavel_zero_dez: notaConfiavelZeroDez,
                 questoes_sem_marca_detectada: semLeitura,
+                questoes_multi_marca: questoesMultiMarca,
                 questoes,
                 y_grid_escolhido: capa.y_grid_escolhido,
                 omr_metodo: capa.omr_metodo,
