@@ -9,6 +9,8 @@
     "migrate-banco-questoes": "node migrate-banco-questoes.js",
     "migrate-provas": "node migrate-provas.js",
     "migrate-questoes-imagem": "node migrate-questoes-imagem.js",
+    "migrate-materiais-turma": "node migrate-materiais-turma.js",
+    "migrate-schema-app": "node migrate-schema-app.js",
     "migrate-cloud": "node run-cloud-sql.js",
     "test-db": "node test-db-connection.js",
     "seed:banco-questoes": "node seed-banco-questoes.js",

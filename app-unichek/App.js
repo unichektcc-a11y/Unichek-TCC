@@ -1,6 +1,6 @@
 import React, { useState } from 'react'; 
 import { StyleSheet, View, StatusBar } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 // --- 1. IMPORTAÇÕES DAS TELAS ---
 import HomeScreen from './src/screens/Home/HomeScreen';
@@ -33,10 +33,11 @@ export default function App() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" />
-      
-      <View style={{ flex: 1 }}>
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.container}>
+        <StatusBar barStyle="dark-content" />
+
+        <View style={{ flex: 1 }}>
         
         {/* --- FLUXO DE TELAS INICIAIS --- */}
         {telaAtual === 'HOME' && (
@@ -144,8 +145,9 @@ export default function App() {
           <GerenciarMaterias onBack={() => setTelaAtual('DASHBOARD_ADM')} />
         )}
 
-      </View>
-    </SafeAreaView>
+        </View>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 

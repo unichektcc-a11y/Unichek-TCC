@@ -17,6 +17,7 @@ import CriarProvaProfessor from './CriarProvaProfessor';
 import BancoQuestoesProfessor from './BancoQuestoesProfessor';
 import CorrigirProvaProfessor from './CorrigirProvaProfessor';
 import CalendarioAcademico from '../CalendarioAcademico';
+import MateriaisTurmaProfessor from './MateriaisTurmaProfessor';
 
 const TIPO_INFO = {
   prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
@@ -146,6 +147,9 @@ export default function HomeProfessor({ user, onLogout }) {
       />
     );
   }
+  if (subtela === 'materiais') {
+    return <MateriaisTurmaProfessor user={user} onBack={() => setSubtela('home')} />;
+  }
 
   const totais = {
     provas: resumo?.total_provas ?? 0,
@@ -200,6 +204,7 @@ export default function HomeProfessor({ user, onLogout }) {
         >
           {[
             { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
+            { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
             { k: 'corrigirProva', label: 'Corrigir', icon: 'scan-helper', cor: '#00897B' },
             { k: 'criarProva', label: 'Nova prova', icon: 'file-plus', cor: '#C62828' },
             { k: 'bancoQuestoes', label: 'Banco', icon: 'database-plus', cor: '#6A1B9A' },
@@ -324,6 +329,17 @@ export default function HomeProfessor({ user, onLogout }) {
           <View style={styles.cardInfo}>
             <Text style={styles.cardTitle}>Calendário acadêmico</Text>
             <Text style={styles.cardSubtitle}>Lançar provas, trabalhos e atividades por turma.</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('materiais')}>
+          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
+            <MaterialCommunityIcons name="folder-file-outline" size={32} color={blueTheme.secondary} />
+          </View>
+          <View style={styles.cardInfo}>
+            <Text style={styles.cardTitle}>Materiais da turma</Text>
+            <Text style={styles.cardSubtitle}>Envie PDFs, Word, planilhas e outros arquivos para os alunos.</Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>

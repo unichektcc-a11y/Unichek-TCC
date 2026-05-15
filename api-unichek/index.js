@@ -105,6 +105,73 @@ function bufferImagemOmrDoRequest(req) {
     }
 }
 
+/** PDF, Office, texto e imagens — materiais publicados por turma. */
+const MIME_MATERIAL_PERMITIDO = new Set([
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'text/plain',
+    'image/png',
+    'image/jpeg',
+]);
+
+const EXT_MIME_MAP = {
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    txt: 'text/plain',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+};
+
+const MAX_MATERIAL_BYTES = 16 * 1024 * 1024;
+
+function bufferMaterialBase64DoBody(body) {
+    const raw = String(body?.arquivo_base64 ?? body?.arquivoBase64 ?? '').trim();
+    if (!raw) return { erro: 'Envie o arquivo em arquivo_base64 (base64 ou data URL).' };
+    const lo = raw.toLowerCase();
+    const marker = ';base64,';
+    const idx = lo.indexOf(marker);
+    const b64 = (idx !== -1 ? raw.slice(idx + marker.length) : raw).replace(/\s/g, '');
+    if (b64.length < 16) return { erro: 'Arquivo em base64 inválido ou vazio.' };
+    let buf;
+    try {
+        buf = Buffer.from(b64, 'base64');
+    } catch {
+        return { erro: 'Base64 inválido.' };
+    }
+    if (!buf.length) return { erro: 'Arquivo vazio.' };
+    if (buf.length > MAX_MATERIAL_BYTES) {
+        return { erro: `Arquivo acima do limite de ${Math.floor(MAX_MATERIAL_BYTES / (1024 * 1024))} MB.` };
+    }
+    return { buffer: buf };
+}
+
+function mimeMaterialResolvido(mimeRaw, nomeArquivo) {
+    const m = String(mimeRaw || '').split(';')[0].trim().toLowerCase();
+    if (MIME_MATERIAL_PERMITIDO.has(m)) return m;
+    const partes = String(nomeArquivo || '').split('.');
+    const ext = partes.length > 1 ? partes.pop().toLowerCase() : '';
+    const byExt = EXT_MIME_MAP[ext];
+    if (byExt && MIME_MATERIAL_PERMITIDO.has(byExt)) return byExt;
+    return null;
+}
+
+function nomeArquivoAsciiSeguro(nome) {
+    const n = String(nome || 'arquivo').replace(/[\\/:*?"<>|]/g, '_').slice(0, 180);
+    if (!n.trim()) return 'arquivo.bin';
+    return n;
+}
+
 function omrUploadMulterSeNecessario(req, res, next) {
     const ct = (req.headers['content-type'] || '').toLowerCase();
     if (ct.includes('multipart/form-data')) {
@@ -572,6 +639,287 @@ app.get('/professor/:id/turmas', async (req, res) => {
         res.json({ success: true, lista: result.recordset });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+// --- Materiais por turma (PDF, Word, etc.) ---
+app.get('/professor/:pid/turmas/:tid/materiais', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    const tid = parseInt(req.params.tid, 10);
+    if (Number.isNaN(pid) || Number.isNaN(tid)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const v = await pool.request().input('p', sql.Int, pid).input('t', sql.Int, tid).query(`
+            SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t
+        `);
+        if (!v.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+        }
+        const r = await pool.request().input('t', sql.Int, tid).query(`
+            SELECT tm.id, tm.titulo, tm.descricao, tm.nome_arquivo, tm.mime_type, tm.id_professor,
+                   CONVERT(varchar(19), tm.dt_publicacao, 120) AS dt_publicacao,
+                   tm.id_turma, tm.id_materia, m.nome_materia, u.nome AS nome_professor
+            FROM Turma_Materiais tm
+            INNER JOIN Usuarios u ON tm.id_professor = u.id
+            LEFT JOIN Materias m ON tm.id_materia = m.id
+            WHERE tm.id_turma = @t
+            ORDER BY tm.dt_publicacao DESC
+        `);
+        res.json({ success: true, lista: r.recordset || [] });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                lista: [],
+                message: 'Tabela Turma_Materiais não encontrada. Execute npm run migrate-materiais-turma na pasta da API.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/professor/:pid/turmas/:tid/materiais', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    const tid = parseInt(req.params.tid, 10);
+    if (Number.isNaN(pid) || Number.isNaN(tid)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    const titulo = String(req.body?.titulo || '').trim().slice(0, 200);
+    const descricaoRaw = String(req.body?.descricao || '').trim().slice(0, 500);
+    const descricao = descricaoRaw.length ? descricaoRaw : null;
+    const nomeArquivoIn = String(req.body?.nome_arquivo || req.body?.nomeArquivo || '').trim();
+    const mimeIn = String(req.body?.mime_type || req.body?.mimeType || '').trim();
+    const idMateriaBody = req.body?.id_materia ?? req.body?.idMateria;
+    const idMateria =
+        idMateriaBody === null || idMateriaBody === undefined || idMateriaBody === ''
+            ? null
+            : parseInt(String(idMateriaBody), 10);
+
+    if (!titulo) {
+        return res.status(400).json({ success: false, message: 'Informe o título do material.' });
+    }
+    const bufRes = bufferMaterialBase64DoBody(req.body);
+    if (bufRes.erro) {
+        return res.status(400).json({ success: false, message: bufRes.erro });
+    }
+    const nomeArquivo = nomeArquivoAsciiSeguro(nomeArquivoIn || 'arquivo');
+    const mime = mimeMaterialResolvido(mimeIn, nomeArquivo);
+    if (!mime) {
+        return res.status(400).json({
+            success: false,
+            message:
+                'Tipo de arquivo não permitido. Use PDF, Word, PowerPoint, Excel, TXT ou imagem PNG/JPEG.',
+        });
+    }
+
+    try {
+        const pool = await sql.connect(dbConfig);
+        const v = await pool.request().input('p', sql.Int, pid).input('t', sql.Int, tid).query(`
+            SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t
+        `);
+        if (!v.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+        }
+
+        if (idMateria !== null && !Number.isNaN(idMateria)) {
+            const vm = await pool.request()
+                .input('p', sql.Int, pid)
+                .input('m', sql.Int, idMateria)
+                .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            if (!vm.recordset.length) {
+                return res.status(403).json({ success: false, message: 'Matéria inválida ou não vinculada a você.' });
+            }
+            const vt = await pool.request()
+                .input('t', sql.Int, tid)
+                .input('m', sql.Int, idMateria)
+                .query('SELECT 1 AS ok FROM Materia_Turmas WHERE id_turma = @t AND id_materia = @m');
+            if (!vt.recordset.length) {
+                return res.status(400).json({ success: false, message: 'Esta matéria não está ligada à turma escolhida.' });
+            }
+        }
+
+        const ins = pool.request()
+            .input('tur', sql.Int, tid)
+            .input('prof', sql.Int, pid)
+            .input('tit', sql.NVarChar(200), titulo)
+            .input('nom', sql.NVarChar(260), nomeArquivo)
+            .input('mime', sql.VarChar(120), mime)
+            .input('arq', sql.VarBinary(sql.MAX), bufRes.buffer);
+
+        if (descricao !== null) {
+            ins.input('des', sql.NVarChar(500), descricao);
+        } else {
+            ins.input('des', sql.NVarChar(500), null);
+        }
+        if (idMateria !== null && !Number.isNaN(idMateria)) {
+            ins.input('mat', sql.Int, idMateria);
+        } else {
+            ins.input('mat', sql.Int, null);
+        }
+
+        const out = await ins.query(`
+            INSERT INTO Turma_Materiais (id_turma, id_professor, id_materia, titulo, descricao, nome_arquivo, mime_type, arquivo)
+            OUTPUT INSERTED.id
+            VALUES (@tur, @prof, @mat, @tit, @des, @nom, @mime, @arq)
+        `);
+        const newId = out.recordset[0]?.id;
+        res.status(201).json({ success: true, message: 'Material publicado.', id: newId });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabela Turma_Materiais não encontrada. Execute npm run migrate-materiais-turma na pasta da API.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.delete('/professor/:pid/materiais/:mid', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    const mid = parseInt(req.params.mid, 10);
+    if (Number.isNaN(pid) || Number.isNaN(mid)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const del = await pool.request().input('pid', sql.Int, pid).input('mid', sql.Int, mid).query(`
+            DELETE FROM Turma_Materiais WHERE id = @mid AND id_professor = @pid
+        `);
+        if ((del.rowsAffected || [0])[0] === 0) {
+            return res.status(404).json({ success: false, message: 'Material não encontrado ou sem permissão.' });
+        }
+        res.json({ success: true, message: 'Material removido.' });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabela Turma_Materiais não encontrada. Execute npm run migrate-materiais-turma na pasta da API.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/professor/:pid/materiais/:mid/arquivo', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    const mid = parseInt(req.params.mid, 10);
+    if (Number.isNaN(pid) || Number.isNaN(mid)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const r = await pool.request().input('pid', sql.Int, pid).input('mid', sql.Int, mid).query(`
+            SELECT tm.arquivo, tm.mime_type, tm.nome_arquivo, tm.id_turma
+            FROM Turma_Materiais tm
+            WHERE tm.id = @mid AND tm.id_professor = @pid
+        `);
+        if (!r.recordset.length) {
+            return res.status(404).send('Não encontrado');
+        }
+        const row = r.recordset[0];
+        const nome = nomeArquivoAsciiSeguro(row.nome_arquivo);
+        const buf = row.arquivo;
+        res.setHeader('Content-Type', String(row.mime_type || 'application/octet-stream'));
+        res.setHeader('Content-Disposition', `attachment; filename="${nome.replace(/"/g, '')}"`);
+        res.send(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
+            return res.status(503).send('Migração pendente');
+        }
+        res.status(500).send(err.message);
+    }
+});
+
+app.get('/aluno/:aid/materiais', async (req, res) => {
+    const aid = parseInt(req.params.aid, 10);
+    if (Number.isNaN(aid)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const u = await pool.request().input('uid', sql.Int, aid).query(`
+            SELECT id_turma FROM Usuarios WHERE id = @uid AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = 'aluno'
+        `);
+        if (!u.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Aluno não encontrado.' });
+        }
+        const tid = u.recordset[0].id_turma;
+        if (!tid) {
+            return res.json({
+                success: true,
+                lista: [],
+                message: 'Seu cadastro ainda não tem turma associada; não há materiais para exibir.',
+            });
+        }
+        const r = await pool.request().input('t', sql.Int, tid).query(`
+            SELECT tm.id, tm.titulo, tm.descricao, tm.nome_arquivo, tm.mime_type,
+                   CONVERT(varchar(19), tm.dt_publicacao, 120) AS dt_publicacao,
+                   tm.id_materia, m.nome_materia, u.nome AS nome_professor
+            FROM Turma_Materiais tm
+            INNER JOIN Usuarios u ON tm.id_professor = u.id
+            LEFT JOIN Materias m ON tm.id_materia = m.id
+            WHERE tm.id_turma = @t
+            ORDER BY tm.dt_publicacao DESC
+        `);
+        res.json({ success: true, lista: r.recordset || [] });
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                lista: [],
+                message: 'Tabela Turma_Materiais não encontrada. Execute npm run migrate-materiais-turma na pasta da API.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/aluno/:aid/materiais/:mid/arquivo', async (req, res) => {
+    const aid = parseInt(req.params.aid, 10);
+    const mid = parseInt(req.params.mid, 10);
+    if (Number.isNaN(aid) || Number.isNaN(mid)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const u = await pool.request().input('uid', sql.Int, aid).query(`
+            SELECT id_turma FROM Usuarios WHERE id = @uid AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = 'aluno'
+        `);
+        if (!u.recordset.length) {
+            return res.status(404).send('Aluno não encontrado');
+        }
+        const tid = u.recordset[0].id_turma;
+        if (!tid) {
+            return res.status(400).send('Aluno sem turma');
+        }
+        const r = await pool.request().input('mid', sql.Int, mid).input('t', sql.Int, tid).query(`
+            SELECT tm.arquivo, tm.mime_type, tm.nome_arquivo
+            FROM Turma_Materiais tm
+            WHERE tm.id = @mid AND tm.id_turma = @t
+        `);
+        if (!r.recordset.length) {
+            return res.status(404).send('Não encontrado');
+        }
+        const row = r.recordset[0];
+        const nome = nomeArquivoAsciiSeguro(row.nome_arquivo);
+        const buf = row.arquivo;
+        res.setHeader('Content-Type', String(row.mime_type || 'application/octet-stream'));
+        res.setHeader('Content-Disposition', `attachment; filename="${nome.replace(/"/g, '')}"`);
+        res.send(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
+            return res.status(503).send('Migração pendente');
+        }
+        res.status(500).send(err.message);
     }
 });
 

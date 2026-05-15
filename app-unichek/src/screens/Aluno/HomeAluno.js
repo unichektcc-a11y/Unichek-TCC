@@ -8,10 +8,13 @@ import {
   StatusBar,
   ActivityIndicator,
   RefreshControl,
+  Alert,
+  Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import CalendarioAcademico from '../CalendarioAcademico';
+import MateriaisAluno from './MateriaisAluno';
 
 const TIPO_INFO = {
   prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
@@ -87,6 +90,35 @@ export default function HomeAluno({ user, onLogout }) {
     if (subtela === 'home') carregarResumo(true);
   }, [subtela, carregarResumo]);
 
+  const atalhosAluno = [
+    { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
+    { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
+    { k: 'gabarito', label: 'Gabarito', icon: 'file-check-outline', cor: '#00897B' },
+    { k: 'notas', label: 'Notas', icon: 'chart-box-outline', cor: '#7B1FA2' },
+  ];
+
+  const onAtalhoAluno = (k) => {
+    if (k === 'calendario') {
+      setSubtela('calendario');
+      return;
+    }
+    if (k === 'materiais') {
+      setSubtela('materiais');
+      return;
+    }
+    if (k === 'gabarito') {
+      Alert.alert('Acesso ao Gabarito', 'Em breve: veja as respostas das avaliações por aqui.');
+      return;
+    }
+    if (k === 'notas') {
+      Alert.alert('Histórico de Notas', 'Em breve: consulte seu desempenho semestral.');
+    }
+  };
+
+  if (subtela === 'materiais') {
+    return <MateriaisAluno user={user} onBack={() => setSubtela('home')} />;
+  }
+
   if (subtela === 'calendario') {
     return (
       <CalendarioAcademico
@@ -135,6 +167,28 @@ export default function HomeAluno({ user, onLogout }) {
           />
         }
       >
+        <Text style={[styles.atalhosTitulo, { color: greenTheme.secondary }]}>Atalhos</Text>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.atalhosRow}
+        >
+          {atalhosAluno.map((a) => (
+            <TouchableOpacity
+              key={a.k}
+              style={[styles.atalhoChip, { borderColor: `${a.cor}55` }]}
+              onPress={() => onAtalhoAluno(a.k)}
+              activeOpacity={0.88}
+            >
+              <View style={[styles.atalhoIconBg, { backgroundColor: `${a.cor}18` }]}>
+                <MaterialCommunityIcons name={a.icon} size={22} color={a.cor} />
+              </View>
+              <Text style={[styles.atalhoChipTxt, { color: greenTheme.primary }]}>{a.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
         <Text style={styles.sectionTitle}>Visão geral</Text>
 
         {loading && !resumo ? (
@@ -219,7 +273,18 @@ export default function HomeAluno({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.card} onPress={() => alert('Em breve: Gabaritos')}>
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('materiais')}>
+          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
+            <MaterialCommunityIcons name="folder-file-outline" size={32} color={greenTheme.secondary} />
+          </View>
+          <View style={styles.cardInfo}>
+            <Text style={styles.cardTitle}>Materiais da turma</Text>
+            <Text style={styles.cardSubtitle}>PDFs, Word, planilhas e outros arquivos enviados pelos professores.</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.card} onPress={() => onAtalhoAluno('gabarito')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="file-check-outline" size={32} color={greenTheme.secondary} />
           </View>
@@ -230,7 +295,7 @@ export default function HomeAluno({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.card} onPress={() => alert('Em breve: Histórico de Notas')}>
+        <TouchableOpacity style={styles.card} onPress={() => onAtalhoAluno('notas')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="chart-box-outline" size={32} color={greenTheme.secondary} />
           </View>
@@ -264,6 +329,31 @@ const styles = StyleSheet.create({
   logoutBtn: { backgroundColor: 'rgba(255,255,255,0.2)', padding: 8, borderRadius: 10 },
 
   menuContainer: { padding: 20, paddingBottom: 40 },
+
+  atalhosTitulo: { fontSize: 13, fontWeight: '700', marginBottom: 10, letterSpacing: 0.4 },
+  atalhosRow: { paddingBottom: 6, gap: 10, paddingRight: 8 },
+  atalhoChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    marginRight: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#1B5E20',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 4,
+      },
+      android: { elevation: 2 },
+    }),
+  },
+  atalhoIconBg: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  atalhoChipTxt: { fontSize: 14, fontWeight: '700' },
+
   sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#555', marginBottom: 12, textTransform: 'uppercase', letterSpacing: 1 },
 
   loadingBox: { paddingVertical: 30, alignItems: 'center' },
