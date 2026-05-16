@@ -131,6 +131,7 @@ async function main() {
         ['migracao_banco_questoes.sql', path.join(__dirname, 'migracao_banco_questoes.sql')],
         ['migracao_questoes_opcao_texto.sql', path.join(__dirname, 'migracao_questoes_opcao_texto.sql')],
         ['migracao_agenda.sql', path.join(__dirname, 'migracao_agenda.sql')],
+        ['migracao_senhas_fluxo.sql', path.join(__dirname, 'migracao_senhas_fluxo.sql')],
     ];
 
     let pool;

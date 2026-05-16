@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -60,10 +60,69 @@ function questaoCompleta(q) {
   return LETRAS.every((L) => (q.alternativas[L] || '').trim());
 }
 
+function itemParaFormulario(item) {
+  const altRaw = String(item?.alternativa_correta ?? 'A').toUpperCase().trim().charAt(0);
+  const alt = LETRAS.includes(altRaw) ? altRaw : 'A';
+  const imgRaw = item?.imagem;
+  const imgStr = imgRaw != null && typeof imgRaw === 'object' ? String(imgRaw) : imgRaw;
+  return {
+    enunciado: (item?.enunciado ?? '').trim(),
+    alternativas: {
+      A: (item?.opcao_a ?? '').trim(),
+      B: (item?.opcao_b ?? '').trim(),
+      C: (item?.opcao_c ?? '').trim(),
+      D: (item?.opcao_d ?? '').trim(),
+      E: (item?.opcao_e ?? '').trim(),
+    },
+    alternativa_correta: alt,
+    imagem: imgStr ? uriImagemQuestao(imgStr) || imgStr : null,
+    imagem_altura:
+      item?.imagem_altura &&
+      ALTURAS_IMAGEM.some((a) => a.key === String(item.imagem_altura).trim().toLowerCase())
+        ? String(item.imagem_altura).trim().toLowerCase()
+        : 'media',
+  };
+}
+
 function resumoLinha(texto, max = 80) {
   const t = (texto || '').trim().replace(/\s+/g, ' ');
   if (t.length <= max) return t || '—';
   return `${t.slice(0, max)}…`;
+}
+
+function normalizarParaBusca(s) {
+  return String(s ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function textoItemBancoParaBusca(item) {
+  const partes = [
+    item.enunciado,
+    item.opcao_a,
+    item.opcao_b,
+    item.opcao_c,
+    item.opcao_d,
+    item.opcao_e,
+    item.nome_criador,
+    String(item.id ?? ''),
+    String(item.alternativa_correta ?? ''),
+  ];
+  return normalizarParaBusca(partes.join(' \n '));
+}
+
+function palavrasConsulta(buscaCruda) {
+  const norm = normalizarParaBusca(buscaCruda);
+  if (!norm) return [];
+  return norm.split(/\s+/).filter(Boolean);
+}
+
+function itemCorrespondeConsulta(item, palavras) {
+  if (palavras.length === 0) return true;
+  const haystack = textoItemBancoParaBusca(item);
+  return palavras.every((w) => haystack.includes(w));
 }
 
 export default function BancoQuestoesProfessor({ user, onBack }) {
@@ -80,8 +139,12 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
   const [listaBanco, setListaBanco] = useState([]);
   const [totalBanco, setTotalBanco] = useState(0);
   const [carregandoLista, setCarregandoLista] = useState(false);
+  const [buscaBanco, setBuscaBanco] = useState('');
+  /** lista = catálogo; editor = formulário novo/edição */
+  const [abaPrincipal, setAbaPrincipal] = useState('lista');
 
   const [questao, setQuestao] = useState(() => criarQuestaoEmBranco());
+  const [editandoId, setEditandoId] = useState(null);
   const [editorTab, setEditorTab] = useState('enunciado');
 
   const pidNum = numId(user?.id);
@@ -139,6 +202,21 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
   useEffect(() => {
     carregarMaterias();
   }, [carregarMaterias]);
+
+  useEffect(() => {
+    setEditandoId(null);
+    setQuestao(criarQuestaoEmBranco());
+    setEditorTab('enunciado');
+    setAbaPrincipal('lista');
+    setBuscaBanco('');
+  }, [materiaId]);
+
+  const palavrasBuscaLista = useMemo(() => palavrasConsulta(buscaBanco), [buscaBanco]);
+
+  const listaFiltradaBanco = useMemo(() => {
+    if (palavrasBuscaLista.length === 0) return listaBanco;
+    return listaBanco.filter((it) => itemCorrespondeConsulta(it, palavrasBuscaLista));
+  }, [listaBanco, palavrasBuscaLista]);
 
   useEffect(() => {
     carregarBanco();
@@ -211,6 +289,68 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
     setEditorTab('gabarito');
   };
 
+  const cancelarEdicao = () => {
+    setEditandoId(null);
+    setQuestao(criarQuestaoEmBranco());
+    setEditorTab('enunciado');
+    setAbaPrincipal('lista');
+  };
+
+  const iniciarEdicao = (item) => {
+    const id = numId(item?.id);
+    if (!Number.isFinite(id)) return;
+    setEditandoId(id);
+    setQuestao(itemParaFormulario(item));
+    setEditorTab('enunciado');
+    setAbaPrincipal('editor');
+  };
+
+  const irNovaQuestao = () => {
+    setEditandoId(null);
+    setQuestao(criarQuestaoEmBranco());
+    setEditorTab('enunciado');
+    setAbaPrincipal('editor');
+  };
+
+  const excluirQuestao = (item) => {
+    const id = numId(item?.id);
+    if (!Number.isFinite(pid) || !Number.isFinite(id)) return;
+    Alert.alert(
+      'Excluir questão',
+      'Deseja remover esta questão do banco? Provas já montadas não são alteradas.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const baseUrl = await getApiUrl();
+              const res = await fetch(`${baseUrl}/professor/${pid}/banco-questoes/${id}`, { method: 'DELETE' });
+              const raw = await res.text();
+              let data = {};
+              try {
+                data = raw ? JSON.parse(raw) : {};
+              } catch {
+                Alert.alert('Resposta inválida', `HTTP ${res.status}`);
+                return;
+              }
+              if (data.success && res.ok) {
+                if (editandoId === id) cancelarEdicao();
+                Alert.alert('Removido', data.message || 'Questão excluída.');
+                await carregarBanco();
+              } else {
+                Alert.alert('Não foi possível excluir', data.message || `HTTP ${res.status}`);
+              }
+            } catch (e) {
+              Alert.alert('Erro', e?.message || 'Falha na conexão.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const salvarNoBanco = async () => {
     const mid = numId(materiaId);
     if (materiaId == null || !Number.isFinite(mid)) {
@@ -229,28 +369,34 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
       return;
     }
 
+    const payload = {
+      enunciado: questao.enunciado.trim(),
+      alternativa_correta: (questao.alternativa_correta || 'A').toUpperCase().trim(),
+      alternativas: LETRAS.reduce((acc, L) => {
+        acc[L] = (questao.alternativas[L] || '').trim();
+        return acc;
+      }, {}),
+      imagem: questao.imagem || null,
+      imagem_altura: questao.imagem ? (questao.imagem_altura || 'media') : null,
+    };
+
     setSaving(true);
     try {
       const baseUrl = await getApiUrl();
-      const res = await fetch(`${baseUrl}/professor/banco-questoes`, {
-        method: 'POST',
+      const isEdicao = editandoId != null && Number.isFinite(numId(editandoId));
+      const url = isEdicao
+        ? `${baseUrl}/professor/${pid}/banco-questoes/${numId(editandoId)}`
+        : `${baseUrl}/professor/banco-questoes`;
+      const res = await fetch(url, {
+        method: isEdicao ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id_professor: pid,
-          id_materia: mid,
-          questoes: [
-            {
-              enunciado: questao.enunciado.trim(),
-              alternativa_correta: (questao.alternativa_correta || 'A').toUpperCase().trim(),
-              alternativas: LETRAS.reduce((acc, L) => {
-                acc[L] = (questao.alternativas[L] || '').trim();
-                return acc;
-              }, {}),
-              imagem: questao.imagem || null,
-              imagem_altura: questao.imagem ? (questao.imagem_altura || 'media') : null,
-            },
-          ],
-        }),
+        body: isEdicao
+          ? JSON.stringify(payload)
+          : JSON.stringify({
+              id_professor: pid,
+              id_materia: mid,
+              questoes: [payload],
+            }),
       });
       const raw = await res.text();
       let data = {};
@@ -261,9 +407,15 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
         return;
       }
       if (data.success && res.ok) {
-        Alert.alert('Salvo', data.message || 'Questão adicionada ao banco.');
+        Alert.alert(
+          isEdicao ? 'Atualizado' : 'Salvo',
+          data.message ||
+            (isEdicao ? 'Questão atualizada no banco.' : 'Questão adicionada ao banco.'),
+        );
+        setEditandoId(null);
         setQuestao(criarQuestaoEmBranco());
         setEditorTab('enunciado');
+        setAbaPrincipal('lista');
         await carregarBanco();
       } else {
         Alert.alert('Não foi possível salvar', data.message || `HTTP ${res.status}`);
@@ -509,30 +661,151 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
               </View>
             )}
 
-            {materiaId != null && listaBanco.length > 0 && (
+            {materiaId != null && (
+              <View style={styles.abaPrincipalWrap}>
+                <TouchableOpacity
+                  style={[styles.abaPrincipalBtn, abaPrincipal === 'lista' && styles.abaPrincipalBtnSel]}
+                  onPress={() => setAbaPrincipal('lista')}
+                  activeOpacity={0.88}
+                >
+                  <MaterialCommunityIcons
+                    name="format-list-bulleted"
+                    size={20}
+                    color={abaPrincipal === 'lista' ? blueTheme.primary : '#757575'}
+                  />
+                  <Text style={[styles.abaPrincipalTxt, abaPrincipal === 'lista' && styles.abaPrincipalTxtSel]}>
+                    Todas as questões
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.abaPrincipalBtn, abaPrincipal === 'editor' && styles.abaPrincipalBtnSel]}
+                  onPress={() => {
+                    if (abaPrincipal !== 'lista') return;
+                    if (editandoId != null) setAbaPrincipal('editor');
+                    else irNovaQuestao();
+                  }}
+                  activeOpacity={0.88}
+                >
+                  <MaterialCommunityIcons
+                    name={editandoId != null ? 'pencil-outline' : 'plus-circle-outline'}
+                    size={20}
+                    color={abaPrincipal === 'editor' ? blueTheme.primary : '#757575'}
+                  />
+                  <Text style={[styles.abaPrincipalTxt, abaPrincipal === 'editor' && styles.abaPrincipalTxtSel]}>
+                    {editandoId != null ? 'Editar questão' : 'Nova questão'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {materiaId != null && abaPrincipal === 'lista' && (
               <>
-                <Text style={[styles.sectionHeading, { marginTop: 20 }]}>Últimas cadastradas</Text>
-                {listaBanco.slice(0, 12).map((item) => (
-                  <View key={item.id} style={styles.itemBanco}>
-                    <Text style={styles.itemBancoEnun} numberOfLines={2}>
-                      {resumoLinha(item.enunciado, 120)}
-                    </Text>
-                    <Text style={styles.itemBancoMeta}>
-                      {item.nome_criador || 'Professor'} · {fmtData(item.dt_criacao)}
-                    </Text>
-                  </View>
-                ))}
-                {totalBanco > 12 && (
-                  <Text style={styles.hintLista}>Mostrando 12 das {totalBanco} (use “Elaborar prova” para sortear).</Text>
+                <View style={styles.listaTurmaCab}>
+                  <Text style={[styles.sectionHeading, { marginTop: 6, marginBottom: 8 }]}>Questões desta matéria</Text>
+                  <TouchableOpacity style={styles.btnNovaInline} onPress={irNovaQuestao} activeOpacity={0.88}>
+                    <MaterialCommunityIcons name="plus" size={20} color="#FFF" />
+                    <Text style={styles.btnNovaInlineTxt}>Nova questão</Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.hintListaSub}>
+                  Toque numa linha para abrir no editor, ou no ícone de lixeira para excluir.
+                </Text>
+                <View style={[styles.buscaBancoLinha, { borderColor: blueTheme.pale }]}>
+                  <MaterialCommunityIcons name="magnify" size={22} color="#9E9E9E" style={styles.buscaBancoIcon} />
+                  <TextInput
+                    style={styles.buscaBancoInput}
+                    value={buscaBanco}
+                    onChangeText={setBuscaBanco}
+                    placeholder="Pesquisar por texto, número da questão, autor ou gabarito…"
+                    placeholderTextColor="#9E9E9E"
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                  />
+                  {buscaBanco.length > 0 ? (
+                    <TouchableOpacity onPress={() => setBuscaBanco('')} style={styles.buscaBancoLimpar} accessibilityLabel="Limpar pesquisa">
+                      <MaterialCommunityIcons name="close-circle" size={22} color="#BDBDBD" />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                {listaBanco.length > 0 && palavrasBuscaLista.length > 0 ? (
+                  <Text style={styles.hintListaSub}>
+                    {listaFiltradaBanco.length === 0
+                      ? 'Nenhuma questão coincide com esta pesquisa.'
+                      : `Mostrando ${Math.min(listaFiltradaBanco.length, 40)} de ${listaFiltradaBanco.length} resultado(s).`}
+                  </Text>
+                ) : null}
+                {carregandoLista ? (
+                  <ActivityIndicator style={{ marginVertical: 24 }} color={blueTheme.secondary} />
+                ) : listaBanco.length === 0 ? (
+                  <Text style={styles.listaVazia}>
+                    Nenhuma questão ainda nesta matéria. Use «Nova questão» para cadastrar a primeira.
+                  </Text>
+                ) : listaFiltradaBanco.length === 0 && palavrasBuscaLista.length > 0 ? null : (
+                  listaFiltradaBanco.slice(0, 40).map((item) => (
+                    <View key={item.id} style={styles.itemBancoLinha}>
+                      <TouchableOpacity
+                        style={styles.itemBancoLinhaMain}
+                        onPress={() => iniciarEdicao(item)}
+                        activeOpacity={0.78}
+                      >
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.itemBancoEnun} numberOfLines={3}>
+                            {resumoLinha(item.enunciado, 160)}
+                          </Text>
+                          <Text style={styles.itemBancoMeta}>
+                            {item.nome_criador || 'Professor'} · {fmtData(item.dt_criacao)} · gabarito{' '}
+                            {String(item.alternativa_correta || '?').toUpperCase().charAt(0)}
+                          </Text>
+                        </View>
+                        <MaterialCommunityIcons name="chevron-right" size={22} color="#BDBDBD" style={{ marginLeft: 4 }} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.icoBtnDel}
+                        onPress={() => excluirQuestao(item)}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        accessibilityLabel="Excluir questão"
+                      >
+                        <MaterialCommunityIcons name="delete-outline" size={22} color="#c62828" />
+                      </TouchableOpacity>
+                    </View>
+                  ))
+                )}
+                {listaBanco.length > 0 && palavrasBuscaLista.length === 0 && totalBanco > 40 && (
+                  <Text style={styles.hintLista}>Mostrando 40 das {totalBanco} mais recentes (ordem por data).</Text>
+                )}
+                {listaBanco.length > 0 && palavrasBuscaLista.length > 0 && listaFiltradaBanco.length > 40 && (
+                  <Text style={styles.hintLista}>
+                    Mostrando 40 das {listaFiltradaBanco.length} encontradas nesta página (lista carrega até 500 mais recentes).
+                  </Text>
                 )}
               </>
             )}
 
-            <Text style={[styles.sectionHeading, { marginTop: 24 }]}>Nova questão para o banco</Text>
-            {materiaId == null ? (
-              <Text style={styles.hint}>Selecione uma matéria acima para elaborar e salvar questões.</Text>
-            ) : (
+            {materiaId != null && abaPrincipal === 'editor' && (
               <>
+                <TouchableOpacity style={styles.voltarListaBtn} onPress={() => setAbaPrincipal('lista')} activeOpacity={0.75}>
+                  <MaterialCommunityIcons name="chevron-left" size={22} color={blueTheme.secondary} />
+                  <Text style={styles.voltarListaTxt}>Voltar à lista</Text>
+                </TouchableOpacity>
+
+                {editandoId != null && (
+                  <View style={styles.editBanner}>
+                    <MaterialCommunityIcons name="pencil-circle-outline" size={22} color="#E65100" />
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text style={styles.editBannerTit}>Editando questão #{editandoId}</Text>
+                      <Text style={styles.editBannerSub}>
+                        Altere os campos e salve, ou cancele para descartar e voltar à lista.
+                      </Text>
+                    </View>
+                    <TouchableOpacity style={styles.editBannerBtn} onPress={cancelarEdicao}>
+                      <Text style={styles.editBannerBtnTxt}>Cancelar</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                <Text style={[styles.sectionHeading, { marginTop: 8 }]}>
+                  {editandoId != null ? 'Editar questão' : 'Nova questão para o banco'}
+                </Text>
                 <Text style={styles.miniProgresso}>{`Etapa ${etapaIdx + 1} de 3`}</Text>
                 <View style={styles.tabStrip}>
                   {TABS_CONFIG.map((tc) => {
@@ -568,11 +841,17 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
                   {saving ? (
                     <ActivityIndicator color="#FFF" />
                   ) : (
-                    <Text style={styles.primaryBtnTxt}>Salvar no banco da matéria</Text>
+                    <Text style={styles.primaryBtnTxt}>
+                      {editandoId != null ? 'Salvar alterações no banco' : 'Salvar no banco da matéria'}
+                    </Text>
                   )}
                 </TouchableOpacity>
               </>
             )}
+
+            {materiaId == null ? (
+              <Text style={[styles.hint, { marginTop: 16 }]}>Selecione uma matéria acima para ver o banco e elaborar questões.</Text>
+            ) : null}
           </ScrollView>
         )}
       </View>
@@ -616,6 +895,20 @@ const styles = StyleSheet.create({
   },
   hint: { fontSize: 13, color: '#757575', marginBottom: 10 },
   hintLista: { fontSize: 12, color: '#9E9E9E', marginTop: 6, fontStyle: 'italic' },
+  hintListaSub: { fontSize: 12, color: '#757575', marginBottom: 10, lineHeight: 17 },
+  buscaBancoLinha: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    marginBottom: 10,
+    minHeight: 48,
+  },
+  buscaBancoIcon: { marginRight: 4 },
+  buscaBancoInput: { flex: 1, paddingVertical: 10, paddingHorizontal: 6, fontSize: 15, color: '#212121' },
+  buscaBancoLimpar: { padding: 4 },
   chipsRow: { marginBottom: 14 },
   chip: {
     paddingHorizontal: 16,
@@ -641,16 +934,84 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   resumoBancoTxt: { marginLeft: 10, flex: 1, fontSize: 14, color: '#424242', fontWeight: '600' },
-  itemBanco: {
-    backgroundColor: '#FFF',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: '#EEEEEE',
+
+  abaPrincipalWrap: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+    marginBottom: 16,
   },
-  itemBancoEnun: { fontSize: 14, color: '#212121', fontWeight: '600' },
+  abaPrincipalBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+  },
+  abaPrincipalBtnSel: {
+    borderColor: '#3949AB',
+    backgroundColor: '#E8EAF6',
+  },
+  abaPrincipalTxt: { fontSize: 13, fontWeight: '600', color: '#757575' },
+  abaPrincipalTxtSel: { color: '#1A237E' },
+
+  listaTurmaCab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 4,
+  },
+  btnNovaInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1A237E',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    gap: 6,
+  },
+  btnNovaInlineTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
+  listaVazia: { fontSize: 14, color: '#757575', marginVertical: 20, lineHeight: 21, textAlign: 'center' },
+  itemBancoLinha: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#E8EAF6',
+    overflow: 'hidden',
+  },
+  itemBancoLinhaMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingLeft: 14,
+    paddingRight: 6,
+    minWidth: 0,
+  },
+  icoBtnDel: { padding: 12, justifyContent: 'center', alignItems: 'center', borderLeftWidth: 1, borderLeftColor: '#EEEEEE' },
+  itemBancoEnun: { fontSize: 14, color: '#212121', fontWeight: '600', flexShrink: 1 },
   itemBancoMeta: { fontSize: 11, color: '#9E9E9E', marginTop: 6 },
+
+  voltarListaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+    paddingRight: 12,
+    marginBottom: 4,
+  },
+  voltarListaTxt: { marginLeft: 2, fontSize: 15, fontWeight: '600', color: '#3949AB' },
   miniProgresso: { fontSize: 12, color: '#757575', marginBottom: 8, textAlign: 'center' },
   tabStrip: {
     flexDirection: 'row',
@@ -786,6 +1147,22 @@ const styles = StyleSheet.create({
   primaryBtnDisabled: { opacity: 0.65 },
   primaryBtnTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
   muted: { color: '#888' },
+
+  editBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF8E1',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 10,
+    marginBottom: 4,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+  },
+  editBannerTit: { fontSize: 14, fontWeight: '800', color: '#E65100' },
+  editBannerSub: { fontSize: 12, color: '#795548', marginTop: 2, lineHeight: 17 },
+  editBannerBtn: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#FFF', borderRadius: 8, borderWidth: 1, borderColor: '#E0E0E0' },
+  editBannerBtnTxt: { fontSize: 13, fontWeight: '700', color: '#546E7A' },
 
   imgBlocoTituloLinha: {
     flexDirection: 'row',

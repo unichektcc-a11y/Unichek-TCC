@@ -50,7 +50,7 @@ function bubbleRow(q, marcada) {
     const tds = OPCOES.map((o) => {
         const cls = o === marcada ? 'bubble bubble-marcada' : 'bubble';
         return `
-          <td class="opt"><span class="${cls}"></span><span class="lbl">${o}</span></td>`;
+          <td class="opt"><span class="bubble-cell"><span class="${cls}"></span><span class="lbl">${o}</span></span></td>`;
     }).join('');
     return `        <tr><td class="qnum">${q}</td>${tds}</tr>`;
 }
@@ -61,17 +61,8 @@ function bubbleTable(startQ, endQ, gabarito) {
         const m = (gabarito && gabarito[q - 1]) ? String(gabarito[q - 1]).toUpperCase().charAt(0) : null;
         rows.push(bubbleRow(q, m));
     }
-    return `<table class="bubbles" aria-label="Gabarito questões ${startQ} a ${endQ}">
-      <thead>
-        <tr>
-          <th>Q.</th>
-          <th>A</th>
-          <th>B</th>
-          <th>C</th>
-          <th>D</th>
-          <th>E</th>
-        </tr>
-      </thead>
+    /** Sem linha de cabeçalho Q./A–E: primeira linha já é a questão 1 (colunas são sempre A–E). */
+    return `<table class="bubbles" aria-label="Gabarito questões ${startQ} a ${endQ}; colunas A a E">
       <tbody>
 ${rows.join('\n')}
       </tbody>
@@ -152,20 +143,21 @@ function estiloComum() {
       --line: #cbd5e1;
       --accent: #e0e7ff;
     }
-    @page { size: A4; margin: 4mm; }
+    /** Margens um pouco maiores para o driver de impressão/PDF não “comer” a lateral direita. */
+    @page { size: A4; margin: 6mm; }
     * { box-sizing: border-box; }
     body {
       font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif;
       color: var(--ink);
       margin: 0;
-      padding: 6mm 8mm 10mm;
+      padding: 6mm 9mm 10mm 9mm;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
       font-size: 11px;
       line-height: 1.45;
       background: linear-gradient(165deg, #e8eef5 0%, #f8fafc 28%, #fff 100%);
     }
-    .sheet { max-width: 202mm; margin: 0 auto; }
+    .sheet { max-width: 198mm; margin: 0 auto; }
     .page-card {
       background: var(--surface);
       border: 1px solid var(--line);
@@ -355,20 +347,33 @@ function estiloComum() {
       background: #fff;
       box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
     }
-    .gab-section { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); }
+    .gab-section { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
     h2.gabarito {
-      margin: 0 0 8px;
-      font-size: 15px;
+      margin: 0 0 4px;
+      font-size: 13px;
       font-weight: 800;
       color: var(--brand);
       letter-spacing: 0.04em;
     }
-    .instr { font-size: 10.5px; color: var(--muted); margin: 0 0 10px; line-height: 1.35; }
-    .gab-wrap { display: flex; gap: 16px; align-items: flex-start; }
-    /** Cantos alinhamento OMR — faixa larga para os quadrados não encostarem nas tabelas nem no tracejado. */
+    .instr { font-size: 9.5px; color: var(--muted); margin: 0 0 6px; line-height: 1.3; }
+    /** Gabarito em uma única tabela (linhas = questões, colunas = A–E). */
+    .gab-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      width: 100%;
+      gap: 0;
+    }
+    /**
+     * Área OMR em largura total (como identificação e painel).
+     * Quadrados pretos nos cantos externos do tracejado; tabela com margem interna para não encostar neles.
+     */
     .gab-wrap.omr-gab-wrap {
       position: relative;
-      padding: 10mm 9mm;
+      width: 100%;
+      /** Recua o tracejado + fiduciais da borda do cartão — evita corte na impressão. */
+      padding: 0 3mm;
       box-sizing: border-box;
       border: 1px dashed rgba(30, 58, 95, 0.25);
       border-radius: 10px;
@@ -379,18 +384,21 @@ function estiloComum() {
       width: 4.5mm;
       height: 4.5mm;
       background: #0f172a;
-      z-index: 1;
+      z-index: 3;
       pointer-events: none;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
-    .omr-fid-tl { left: 0.5mm; top: 0.5mm; }
-    .omr-fid-tr { right: 0.5mm; top: 0.5mm; }
-    .omr-fid-br { right: 0.5mm; bottom: 0.5mm; }
-    .omr-fid-bl { left: 0.5mm; bottom: 0.5mm; }
+    .omr-fid-tl { left: 0; top: 0; }
+    .omr-fid-tr { right: 0; top: 0; }
+    .omr-fid-br { right: 0; bottom: 0; }
+    .omr-fid-bl { left: 0; bottom: 0; }
     .gab-col {
-      flex: 1;
-      min-width: 0;
+      flex: 0 0 auto;
+      width: 100%;
+      max-width: none;
+      /** Margem direita um pouco maior que a esquerda — coluna E não encosta no tracejado. */
+      margin: 5mm 6mm 5mm 4.5mm;
       border: 1px solid var(--line);
       border-radius: 10px;
       overflow: hidden;
@@ -398,52 +406,77 @@ function estiloComum() {
       position: relative;
       z-index: 2;
     }
-    table.bubbles { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    table.bubbles th {
-      text-align: center;
-      font-weight: 700;
-      padding: 10px 6px;
-      background: var(--brand);
-      color: #fff;
-      border: 1px solid var(--brand);
-      font-size: 12px;
-      letter-spacing: 0.04em;
+    table.bubbles {
+      width: 100%;
+      max-width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+      font-size: 14px;
     }
-    table.bubbles th:first-child { border-radius: 7px 0 0 0; }
-    table.bubbles thead tr:first-child th:last-child { border-radius: 0 7px 0 0; }
     table.bubbles td {
       border: 1px solid var(--line);
       text-align: center;
       vertical-align: middle;
-      padding: 9px 6px;
+      padding: 6px 4px;
     }
+    table.bubbles tbody tr:first-child td:first-child { border-radius: 8px 0 0 0; }
+    table.bubbles tbody tr:first-child td:last-child { border-radius: 0 8px 0 0; }
+    table.bubbles tbody tr:last-child td:first-child { border-radius: 0 0 0 8px; }
+    table.bubbles tbody tr:last-child td:last-child { border-radius: 0 0 8px 0; }
     table.bubbles tbody tr:nth-child(even) td { background: #f8fafc; }
+    /** Coluna da questão ~8%; A–E dividem o restante em partes iguais (evita coluna E espremida na lateral). */
     td.qnum {
       font-weight: 800;
-      width: 42px;
-      font-size: 12.5px;
+      width: 8%;
+      min-width: 26px;
+      max-width: 36px;
+      font-size: 14px;
       color: var(--brand);
       background: #f1f5f9 !important;
+      padding: 6px 2px !important;
+      white-space: nowrap;
     }
-    td.opt { width: 14.5%; }
+    td.opt {
+      width: 18.4%;
+      min-width: 0;
+      padding-left: 2px !important;
+      padding-right: 2px !important;
+      overflow: hidden;
+    }
+    .bubble-cell {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      max-width: 100%;
+      min-width: 0;
+    }
     .bubble {
       display: inline-block;
       width: 20px;
       height: 20px;
-      border: 2.5px solid #1e293b;
+      border: 2px solid #1e293b;
       border-radius: 50%;
       vertical-align: middle;
+      flex-shrink: 0;
       background: #fff;
     }
     .bubble-marcada {
       background: #1e293b;
-      box-shadow: inset 0 0 0 3.5px #fff;
+      box-shadow: inset 0 0 0 4px #fff;
       border-color: #0f172a;
     }
-    .lbl { display: block; font-size: 10.5px; margin-top: 4px; color: var(--muted); font-weight: 600; }
+    .lbl {
+      display: inline;
+      font-size: 10.5px;
+      margin: 0;
+      color: var(--muted);
+      font-weight: 700;
+      line-height: 1;
+    }
     .legenda-prof {
-      margin-top: 12px;
-      font-size: 11px;
+      margin-top: 8px;
+      font-size: 10px;
       color: var(--brand);
       font-weight: 600;
       text-align: center;
@@ -456,9 +489,9 @@ function estiloComum() {
       border-radius: 50%;
       background: #1e293b;
       vertical-align: middle;
-      margin-right: 6px;
-      box-shadow: inset 0 0 0 3.5px #fff;
-      border: 2.5px solid #0f172a;
+      margin-right: 5px;
+      box-shadow: inset 0 0 0 4px #fff;
+      border: 2px solid #0f172a;
     }
     .questoes-wrap { padding: 4px 4px 0; }
     .questao {
@@ -571,7 +604,7 @@ function estiloComum() {
       .page-card {
         box-shadow: none;
         border-radius: 6px;
-        padding: 6mm 7mm 5mm;
+        padding: 6mm 8mm 5mm 8mm;
         width: 100%;
         box-sizing: border-box;
       }
@@ -580,7 +613,8 @@ function estiloComum() {
         height: calc(297mm - 8mm);
         max-height: calc(297mm - 8mm);
       }
-      .page-main { flex: 1; min-height: 0; overflow: hidden; }
+      /** Evita cortar a tabela/gabarito perto da borda direita no PDF. */
+      .page-main { flex: 1; min-height: 0; overflow: visible; }
       header { padding: 8px 10px; margin: -4px -4px 8px -4px; }
       header img { height: 36px; }
       .brand h1 { font-size: 1.05rem; }
@@ -595,18 +629,31 @@ function estiloComum() {
       .blk-hint { margin-bottom: 3px; font-size: 8px; }
       .row-boxes { margin-bottom: 2px; }
       .sq { width: 13px; height: 16px; }
-      .gab-section { margin-top: 12px; padding-top: 10px; }
-      .instr { margin-bottom: 6px; font-size: 10px; }
-      h2.gabarito { font-size: 13px; margin-bottom: 6px; }
-      table.bubbles { font-size: 11.5px; }
-      table.bubbles th { padding: 8px 5px; font-size: 11px; }
-      table.bubbles td { padding: 7px 5px; }
-      td.qnum { width: 38px; font-size: 11.5px; }
-      .bubble { width: 17px; height: 17px; border-width: 2.5px; }
-      .bubble-marcada { box-shadow: inset 0 0 0 3px #fff; }
-      .lbl { font-size: 9.5px; margin-top: 3px; }
-      .legenda-prof { font-size: 10px; }
-      .legenda-prof span.amostra { width: 17px; height: 17px; box-shadow: inset 0 0 0 3px #fff; }
+      .gab-section { margin-top: 8px; padding-top: 6px; }
+      .instr { margin-bottom: 4px; font-size: 9px; line-height: 1.25; }
+      h2.gabarito { font-size: 11px; margin-bottom: 3px; }
+      .gab-wrap.omr-gab-wrap { padding: 0 2.5mm; }
+      .gab-col { margin: 4.5mm 5.5mm 4.5mm 4mm; }
+      table.bubbles { font-size: 14px; }
+      table.bubbles td { padding: 5px 3px; }
+      td.qnum {
+        width: 8%;
+        min-width: 24px;
+        max-width: 32px;
+        font-size: 13px;
+        padding: 5px 1px !important;
+      }
+      td.opt {
+        width: 18.4%;
+        min-width: 0;
+        padding-left: 2px !important;
+        padding-right: 2px !important;
+      }
+      .bubble { width: 18px; height: 18px; border-width: 2px; }
+      .bubble-marcada { box-shadow: inset 0 0 0 2px #fff; }
+      .lbl { font-size: 8px; }
+      .legenda-prof { font-size: 9px; margin-top: 6px; }
+      .legenda-prof span.amostra { width: 18px; height: 18px; box-shadow: inset 0 0 0 2px #fff; border-width: 2px; }
       .omr-fid { width: 4mm; height: 4mm; }
       footer { margin-top: 4px; padding-top: 4px; font-size: 7.5px; page-break-before: avoid; }
       .no-print { display: none; }
@@ -619,9 +666,7 @@ function montarBlocoCapa(p, opts) {
     const gabaritoPreenchido = Array.isArray(opts?.gabarito) ? opts.gabarito : null;
     const versaoProfessor = Boolean(opts?.versaoProfessor);
     const logoDataUrl = getLogoDataUrl();
-    const half = Math.ceil(numQ / 2);
-    const tableLeft = bubbleTable(1, half, gabaritoPreenchido);
-    const tableRight = bubbleTable(half + 1, numQ, gabaritoPreenchido);
+    const tableGabarito = bubbleTable(1, numQ, gabaritoPreenchido);
     const titulo = (p?.titulo || '').trim();
     const tituloBloco = titulo
         ? `<p class="prova-titulo-doc"><span class="lbl-mini">Título da prova</span><span class="titulo-txt">${escapeHtml(titulo)}</span></p>`
@@ -673,7 +718,7 @@ function montarBlocoCapa(p, opts) {
         <li>No gabarito, marque <strong>apenas uma</strong> alternativa por questão; preencha o círculo por completo com caneta preta ou azul.</li>
         <li>Evite dobras, borrões ou marcas fora das áreas indicadas — isso prejudica a leitura automática.</li>
         <li>Na foto para correção, mantenha boa luz e enquadre <strong>identificação + gabarito</strong> nítidos e paralelos à câmera.</li>
-        <li>Os <strong>quadrados pretos nos quatro cantos</strong> da área do gabarito ajudam a leitura automática — ficam numa <strong>faixa clara ao redor</strong> das tabelas; não os cubra nem recorte fora da imagem.</li>
+        <li>Os <strong>quatro quadrados pretos</strong> ficam nos <strong>cantos externos</strong> da moldura tracejada do gabarito (largura da folha); não os cubra nem corte a moldura fora da foto.</li>
       </ul>
     </div>
 
@@ -697,16 +742,19 @@ function montarBlocoCapa(p, opts) {
     <div class="gab-section">
       <h2 class="gabarito">Gabarito — ${numQ} questões</h2>
       <p class="instr">${versaoProfessor
-            ? 'Versão do professor: a bolha preenchida indica a resposta oficial de cada questão.'
-            : 'Marque somente a alternativa que considerar correta em cada questão.'}</p>
+            ? 'Versão do professor: uma tabela única (linhas 1–' +
+              numQ +
+              ', colunas A–E); a bolha preenchida indica a resposta oficial.'
+            : 'Uma tabela única: cada linha é uma questão (1–' +
+              numQ +
+              ') e as colunas são A–E. Marque só uma alternativa por linha.'}</p>
 
       <div class="gab-wrap omr-gab-wrap" aria-label="Área do gabarito com marcas de alinhamento OMR">
         <span class="omr-fid omr-fid-tl" aria-hidden="true"></span>
         <span class="omr-fid omr-fid-tr" aria-hidden="true"></span>
         <span class="omr-fid omr-fid-br" aria-hidden="true"></span>
         <span class="omr-fid omr-fid-bl" aria-hidden="true"></span>
-        <div class="gab-col">${tableLeft}</div>
-        <div class="gab-col">${tableRight}</div>
+        <div class="gab-col">${tableGabarito}</div>
       </div>
       ${legendaProfessor}
     </div>

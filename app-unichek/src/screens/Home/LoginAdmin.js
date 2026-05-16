@@ -23,7 +23,7 @@ export default function LoginAdmin({ onBack, onLoginSucesso, onEsqueciSenha, onS
       const data = await response.json();
 
       if (data.success) {
-        onLoginSucesso(data.user);
+        onLoginSucesso(data.user, { senhaDigitada: senha });
       } else {
         Alert.alert("Erro de Acesso", data.message || "RA ou Senha incorretos");
       }

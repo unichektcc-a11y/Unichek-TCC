@@ -1,6 +1,7 @@
-import React, { useState } from 'react'; 
+import React, { useState } from 'react';
 import { StyleSheet, View, StatusBar } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import AppErrorBoundary from './src/components/AppErrorBoundary';
 
 // --- 1. IMPORTAÇÕES DAS TELAS ---
 import HomeScreen from './src/screens/Home/HomeScreen';
@@ -9,6 +10,7 @@ import LoginProfessor from './src/screens/Home/LoginProfessor';
 import LoginAluno from './src/screens/Home/LoginAluno';
 import SolicitarAcesso from './src/screens/Home/SolicitarAcesso';
 import EsqueciSenha from './src/screens/Home/EsqueciSenha';
+import AlterarSenhaObrigatoria from './src/screens/Home/AlterarSenhaObrigatoria';
 
 // Telas Administrativas
 import GerenciarUsuarios from './src/screens/Administrador/GerenciarUsuarios';
@@ -21,15 +23,28 @@ import GerenciarSolicitacoes from './src/screens/Administrador/GerenciarSolicita
 import HomeAluno from './src/screens/Aluno/HomeAluno';
 import HomeProfessor from './src/screens/Professor/HomeProfessor';
 
+function usuarioPrecisaDefinirSenha(user) {
+  const v = user?.precisa_alterar_senha;
+  return v === true || v === 1 || v === '1';
+}
+
 export default function App() {
   const [telaAtual, setTelaAtual] = useState('HOME');
   const [usuarioLogado, setUsuarioLogado] = useState(null);
   const [dadosSolicitacao, setDadosSolicitacao] = useState(null);
+  const [senhaDoLoginParaTroca, setSenhaDoLoginParaTroca] = useState(null);
 
-  // Função centralizada para Logout
   const handleLogout = () => {
     setUsuarioLogado(null);
+    setSenhaDoLoginParaTroca(null);
     setTelaAtual('HOME');
+  };
+
+  const irHomePorTipo = (user) => {
+    const t = String(user?.tipo || '').toLowerCase();
+    if (t === 'admin') setTelaAtual('DASHBOARD_ADM');
+    else if (t === 'professor') setTelaAtual('HOME_PROFESSOR');
+    else setTelaAtual('HOME_ALUNO');
   };
 
   return (
@@ -37,6 +52,7 @@ export default function App() {
       <SafeAreaView style={styles.container}>
         <StatusBar barStyle="dark-content" />
 
+        <AppErrorBoundary>
         <View style={{ flex: 1 }}>
         
         {/* --- FLUXO DE TELAS INICIAIS --- */}
@@ -50,9 +66,16 @@ export default function App() {
             onBack={() => setTelaAtual('HOME')} 
             onSolicitarAcesso={() => setTelaAtual('SOLICITAR_ACESSO')}
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
-            onLoginSucesso={(user) => {
-              setUsuarioLogado(user); 
-              setTelaAtual('DASHBOARD_ADM'); 
+            onLoginSucesso={(user, meta) => {
+              const senhaUsada = meta?.senhaDigitada ?? '';
+              if (usuarioPrecisaDefinirSenha(user) && senhaUsada.length > 0) {
+                setUsuarioLogado(user);
+                setSenhaDoLoginParaTroca(senhaUsada);
+                setTelaAtual('ALTERAR_SENHA_OBRIGATORIA');
+                return;
+              }
+              setUsuarioLogado(user);
+              setTelaAtual('DASHBOARD_ADM');
             }}
           />
         )}
@@ -63,7 +86,14 @@ export default function App() {
             onBack={() => setTelaAtual('HOME')} 
             onSolicitarAcesso={() => setTelaAtual('SOLICITAR_ACESSO')}
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
-            onLoginSucesso={(user) => {
+            onLoginSucesso={(user, meta) => {
+              const senhaUsada = meta?.senhaDigitada ?? '';
+              if (usuarioPrecisaDefinirSenha(user) && senhaUsada.length > 0) {
+                setUsuarioLogado(user);
+                setSenhaDoLoginParaTroca(senhaUsada);
+                setTelaAtual('ALTERAR_SENHA_OBRIGATORIA');
+                return;
+              }
               setUsuarioLogado(user);
               setTelaAtual('HOME_PROFESSOR');
             }}
@@ -76,7 +106,14 @@ export default function App() {
             onBack={() => setTelaAtual('HOME')} 
             onSolicitarAcesso={() => setTelaAtual('SOLICITAR_ACESSO')}
             onEsqueciSenha={() => setTelaAtual('ESQUECI_SENHA')}
-            onLoginSucesso={(user) => {
+            onLoginSucesso={(user, meta) => {
+              const senhaUsada = meta?.senhaDigitada ?? '';
+              if (usuarioPrecisaDefinirSenha(user) && senhaUsada.length > 0) {
+                setUsuarioLogado(user);
+                setSenhaDoLoginParaTroca(senhaUsada);
+                setTelaAtual('ALTERAR_SENHA_OBRIGATORIA');
+                return;
+              }
               setUsuarioLogado(user);
               setTelaAtual('HOME_ALUNO');
             }}
@@ -90,6 +127,20 @@ export default function App() {
 
         {telaAtual === 'ESQUECI_SENHA' && (
           <EsqueciSenha onBack={() => setTelaAtual('HOME')} />
+        )}
+
+        {telaAtual === 'ALTERAR_SENHA_OBRIGATORIA' && usuarioLogado && senhaDoLoginParaTroca && (
+          <AlterarSenhaObrigatoria
+            perfilTipo={usuarioLogado.tipo}
+            ra={usuarioLogado.ra}
+            senhaAtual={senhaDoLoginParaTroca}
+            onConcluir={(userAtualizado) => {
+              setUsuarioLogado(userAtualizado);
+              setSenhaDoLoginParaTroca(null);
+              irHomePorTipo(userAtualizado);
+            }}
+            onCancelar={handleLogout}
+          />
         )}
 
         {/* --- ÁREA DO PROFESSOR (AZUL) --- */}
@@ -146,6 +197,7 @@ export default function App() {
         )}
 
         </View>
+        </AppErrorBoundary>
       </SafeAreaView>
     </SafeAreaProvider>
   );

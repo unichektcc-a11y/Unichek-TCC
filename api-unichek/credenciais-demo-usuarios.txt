@@ -1,22 +1,50 @@
 UniCheck — contas de demonstração (ambiente de teste)
-Data de referência: seed api-unichek/seed-usuarios-demo.sql
+
+IMPORTANTE: estas contas NÃO aparecem sozinhas ao subir apenas a API.
+É preciso carregar os dados uma vez usando o seed:
+  Na pasta api-unichek: npm run seed:usuarios-demo
+  (equivale a executar o ficheiro SQL seed-usuarios-demo.sql contra a mesma base configurada em dbConfig.)
+Ou crie usuários manualmente pelo app em «Usuários» (Gestão administrativa).
+
+Data de referência: seed-usuarios-demo.sql / npm run seed:usuarios-demo
 
 No aplicativo, o login usa o RA como usuário e a senha abaixo.
 Todas as contas usam a mesma senha: 1234
 
 --------------------------------------------------------------------------------
-Nome no sistema          | Perfil      | RA (login) | Senha
+Nome no sistema                         | Perfil    | RA (login) | Senha
 --------------------------------------------------------------------------------
-Allan (admin)            | admin       | 900000001  | 1234
-Renan (admin)            | admin       | 900000002  | 1234
-Gustavo (admin)          | admin       | 900000003  | 1234
-Allan (professor)        | professor   | 900000004  | 1234
-Renan (professor)        | professor   | 900000005  | 1234
-Gustavo (professor)      | professor   | 900000006  | 1234
-Allan (aluno)            | aluno       | 900000007  | 1234
-Renan (aluno)            | aluno       | 900000008  | 1234
-Gustavo (aluno)          | aluno       | 900000009  | 1234
+Allan (admin)                           | admin     | 900000001  | 1234
+Renan (admin)                           | admin     | 900000002  | 1234
+Gustavo (admin)                         | admin     | 900000003  | 1234
+Allan (professor)                       | professor | 900000004  | 1234
+Renan (professor)                       | professor | 900000005  | 1234
+Gustavo (professor)                     | professor | 900000006  | 1234
+--------------------------------------------------------------------------------
+Turma Allan — 5 alunos
+--------------------------------------------------------------------------------
+Aluno Allan 01 — Maria Souza            | aluno     | 900000101  | 1234
+Aluno Allan 02 — Pedro Lima            | aluno     | 900000102  | 1234
+Aluno Allan 03 — Ana Costa             | aluno     | 900000103  | 1234
+Aluno Allan 04 — Lucas Reis            | aluno     | 900000104  | 1234
+Aluno Allan 05 — Julia Prado           | aluno     | 900000105  | 1234
+--------------------------------------------------------------------------------
+Turma Renan — 5 alunos
+--------------------------------------------------------------------------------
+Aluno Renan 01 — Bruno Silva           | aluno     | 900000111  | 1234
+Aluno Renan 02 — Carla Dias            | aluno     | 900000112  | 1234
+Aluno Renan 03 — Eduardo Nunes         | aluno     | 900000113  | 1234
+Aluno Renan 04 — Fernanda Rocha        | aluno     | 900000114  | 1234
+Aluno Renan 05 — Gustavo Dias          | aluno     | 900000115  | 1234
+--------------------------------------------------------------------------------
+Turma Gustavo — 5 alunos
+--------------------------------------------------------------------------------
+Aluno Gustavo 01 — Helena Melo         | aluno     | 900000121  | 1234
+Aluno Gustavo 02 — Igor Santos         | aluno     | 900000122  | 1234
+Aluno Gustavo 03 — Juliana Pires       | aluno     | 900000123  | 1234
+Aluno Gustavo 04 — Kevin Alves         | aluno     | 900000124  | 1234
+Aluno Gustavo 05 — Larissa Fogaça      | aluno     | 900000125  | 1234
 --------------------------------------------------------------------------------
 
 Observação: ao rodar novamente "npm run seed:usuarios-demo", turmas, matérias e
-estes usuários são recriados do zero com esta mesma lista.
+estes usuários são recriados do zero com esta mesma lista (apaga também correções OMR e materiais de turma).

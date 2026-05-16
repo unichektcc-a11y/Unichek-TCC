@@ -66,12 +66,11 @@ const CORE_Y0 = 0.3;
 const CORE_Y1 = 0.7;
 
 /**
- * Fração da largura do painel (uma tabela) reservada à coluna "Q." antes de A–E.
- * Na capa HTML `td.qnum` é ~42px fixos — em % da tabela costuma ser ~10–14%; 0.165 deslocava as bolhas.
+ * Fração da largura do painel reservada à coluna do número da questão (estreita na capa com `table-layout: fixed`).
  */
-const QNUM_FRAC_PANEL_DEFAULT = 0.095;
-/** Candidatos na auto-calibração — incluir frações menores evita “puxar” A–E para a direita (leitura fantasma em B). */
-const QNUM_FRAC_SWEEP = [0.055, 0.068, 0.08, 0.092, 0.105, 0.118, 0.132, 0.148, 0.165];
+const QNUM_FRAC_PANEL_DEFAULT = 0.072;
+/** Candidatos na auto-calibração — frações baixas para coluna Q estreita na folha larga. */
+const QNUM_FRAC_SWEEP = [0.04, 0.048, 0.055, 0.065, 0.078, 0.092, 0.105, 0.118, 0.132, 0.148, 0.165];
 /** Recorte vertical dentro de cada faixa de linha (menos = mais miolo da célula, menos borda). */
 const ROW_PAD_DEFAULT = 0.074;
 
@@ -876,7 +875,7 @@ function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f, qnumF
         };
     }
     const panelW = xP1 - xP0;
-    const qf = Math.min(0.28, Math.max(0.06, Number(qnumFrac) || QNUM_FRAC_PANEL_DEFAULT));
+    const qf = Math.min(0.28, Math.max(0.038, Number(qnumFrac) || QNUM_FRAC_PANEL_DEFAULT));
     const qnumW = Math.max(1, Math.floor(panelW * qf));
     const bx0 = xP0 + qnumW;
     const bx1 = xP1;
@@ -911,16 +910,11 @@ function lerLinhaBolhasRegiao(dataRaw, w, h, xPanel0f, xPanel1f, y0f, y1f, qnumF
     return enriquecerLinhaComMultiMarca(statsArr, frac, mergeLinhaOmrMedianaFracao(resInk, resFrac));
 }
 
-/** Pula o `<thead>` escuro da tabela de bolhas: ~1 linha de altura, limitado a 13% da faixa. */
-function yTopoCorpoBolhas(yg0, yg1, n) {
+/** Borda útil no topo antes da primeira linha de bolhas — a capa não tem mais `<thead>` sobre a grade. */
+function yTopoCorpoBolhas(yg0, yg1) {
     const span = yg1 - yg0;
     if (span <= 0) return yg0;
-    const leftN = Math.ceil(n / 2);
-    const rightN = n - leftN;
-    const maxRows = Math.max(leftN, rightN, 1);
-    const umaLinha = span / maxRows;
-    const skip = Math.min(umaLinha * 1.05, span * 0.13);
-    return yg0 + skip;
+    return yg0 + span * 0.018;
 }
 
 /** Soma picos na distribuição de tinta (margem + “pico” vs uniforme) — calibra coluna Q. sem favorecer alinhamento errado. */
@@ -961,7 +955,7 @@ function montarGrade(
     rowPad = ROW_PAD_DEFAULT,
     qnumFrac = QNUM_FRAC_PANEL_DEFAULT,
 ) {
-    const yTop = yTopoCorpoBolhas(yg0, yg1, n);
+    const yTop = yTopoCorpoBolhas(yg0, yg1);
     const leftN = Math.ceil(n / 2);
     const rightN = n - leftN;
     const out = [];

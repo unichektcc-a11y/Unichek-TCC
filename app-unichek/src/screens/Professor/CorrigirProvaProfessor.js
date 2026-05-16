@@ -10,17 +10,23 @@ import {
   StatusBar,
   Image,
   Modal,
+  TextInput,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getApiUrl } from '../../config/api';
+import { lerJsonResposta } from '../../utils/fetchJson';
+import { GabaritoOficialVersusLeitura, leiturasFromOmrQuestoes } from '../../components/OmrGabaritoPreview';
+
+/** Limite compatível com a API (~1 MB em base64 nas imagens extras do PDF). */
+const LIMITE_CHARS_IMG_PDF_EXTRAS = 1_350_000;
 
 // ---------------------------------------------------------------------------
 // Guia amarelo da câmera (OMR) — ajuste manual aqui em CorrigirProvaProfessor.js
 //
-// 1) omrGuideAspectRatio → W_MM / H_MM: controla o **formato** (mais largo ou mais alto).
+// 1) omrGuideAspectRatio → VERT_PAD_MM / ROW_MM / W_MM: proporcional à caixa pontilhada `.omr-gab-wrap`.
 // 2) OMR_CAMERA_MAX_H / OMR_CAMERA_MAX_W: teto em % do preview (ph, pw).
 // 3) OMR_CAMERA_GUIDE_SCALE: encolhe **altura e largura** juntos depois do cálculo (1 = sem encolher).
 //    Para baixar só “um pouquinho” a altura mantendo o desenho, use ~0.95…0.99.
@@ -28,18 +34,19 @@ import { getApiUrl } from '../../config/api';
 const OMR_CAMERA_MAX_W = 0.985;
 const OMR_CAMERA_MAX_H = 0.94;
 /** 1 = tamanho máximo; menor = moldura menor (altura e largura na mesma proporção). */
-const OMR_CAMERA_GUIDE_SCALE = 0.95;
+const OMR_CAMERA_GUIDE_SCALE = 1;
 
 /**
- * Largura/altura da caixa tracejada OMR na capa (área dos fiduciais), em função do nº de questões.
- * W_MM calibrado mais estreito que a folha “cheia” para bater com o enquadramento real na câmera.
+ * Proporção (W÷H) da `.omr-gab-wrap` em A4: largura ~conteúdo útil da folha; altura = margens da tabela + linhas.
+ * Quadrados nos cantos externos do tracejado; tabela com ~5 mm de folga para os fiduciais.
  */
 function omrGuideAspectRatio(numQuestoes) {
   const q = Math.max(1, Math.min(Number(numQuestoes) || 10, 120));
-  const rows = Math.ceil(q / 2);
-  const W_MM = 118;
-  const H_MM = 17 + 14 + rows * 8.35;
-  return W_MM / H_MM;
+  const W_MM = 182;
+  const VERT_PAD_MM = 10.5;
+  const ROW_MM = 10.15;
+  const H_MM = VERT_PAD_MM + q * ROW_MM;
+  return W_MM / Math.max(H_MM, 28);
 }
 
 /** Maior retângulo de proporção fixa dentro do preview; prioriza altura útil, depois limita largura. */
@@ -61,85 +68,13 @@ function computeOmrGuideFrame(pw, ph, numQuestoes) {
   return { frameW, frameH, left, top };
 }
 
-const LETRAS_ALT = ['A', 'B', 'C', 'D', 'E'];
-
-/**
- * Monta vetor de leituras alinhado ao gabarito oficial (por índice da questão).
- * @param {unknown[]} questoes
- * @param {number} expectedLen
- * @returns {{ leituras: string[], certezas: boolean[] }}
- */
-function leiturasFromOmrQuestoes(questoes, expectedLen) {
-  if (!Number.isFinite(expectedLen) || expectedLen < 1) {
-    return { leituras: [], certezas: [] };
-  }
-  const leituras = Array.from({ length: expectedLen }, () => '?');
-  const certezas = Array.from({ length: expectedLen }, () => true);
-  if (!Array.isArray(questoes)) return { leituras, certezas };
-  questoes.forEach((q) => {
-    const i = Number(q?.ordem) - 1;
-    if (i < 0 || i >= expectedLen) return;
-    const raw = String(q?.leitura ?? '?').trim().toUpperCase();
-    const ch = raw.charAt(0);
-    leituras[i] = 'ABCDE'.includes(ch) ? ch : '?';
-    certezas[i] = q?.certeza !== false && !q?.alerta_multi_marca;
-  });
-  return { leituras, certezas };
-}
-
-/**
- * Bolhas A–E com a alternativa correta preenchida (como na capa impressa).
- * @param {{ alternativas: string[], compact?: boolean, certezas?: boolean[] }} p
- */
-function MiniGabaritoCorretoPreview({ alternativas, compact, certezas }) {
-  if (!alternativas?.length) return null;
-  const half = Math.ceil(alternativas.length / 2);
-  const bubble = compact ? styles.gabPrevBubbleC : styles.gabPrevBubble;
-  const qtxt = compact ? styles.gabPrevQC : styles.gabPrevQ;
-  const row = compact ? styles.gabPrevRowC : styles.gabPrevRow;
-
-  const col = (start, end) =>
-    alternativas.slice(start, end).map((gab, i) => {
-      const ordem = start + i + 1;
-      const idx = ordem - 1;
-      const g = String(gab || '?').toUpperCase().charAt(0);
-      const uncertain = Array.isArray(certezas) && certezas[idx] === false;
-      const markNormal = compact ? styles.gabPrevBubbleMarkedC : styles.gabPrevBubbleMarked;
-      const markUncert = compact ? styles.gabPrevBubbleMarkedCUncert : styles.gabPrevBubbleMarkedUncert;
-      return (
-        <View key={ordem} style={row}>
-          <Text style={qtxt}>{ordem}</Text>
-          {LETRAS_ALT.map((L) => (
-            <View
-              key={L}
-              style={[bubble, g === L && (uncertain ? markUncert : markNormal)]}
-            />
-          ))}
-        </View>
-      );
-    });
-
-  return (
-    <View style={[styles.gabPrevInner, compact && styles.gabPrevInnerC]}>
-      <View style={[styles.gabPrevCols, compact && styles.gabPrevColsCompact]}>
-        <View style={[styles.gabPrevCol, compact ? styles.gabPrevColFixed : styles.gabPrevColGrow]}>
-          {col(0, half)}
-        </View>
-        <View style={[styles.gabPrevCol, compact ? styles.gabPrevColFixed : styles.gabPrevColGrow]}>
-          {col(half, alternativas.length)}
-        </View>
-      </View>
-    </View>
-  );
-}
-
 /** @param {{ frameW: number, frameH: number, left: number, top: number }} p */
 function OmrCameraGuideOverlay({ frameW, frameH, left, top }) {
   const dim = 'rgba(0,0,0,0.52)';
   const L = 28;
   const t = 4;
   const yellow = '#FFEB3B';
-  const fid = 12;
+  const fid = 14;
   return (
     <>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: dim }} />
@@ -191,8 +126,8 @@ function OmrCameraGuideOverlay({ frameW, frameH, left, top }) {
         <View
           style={{
             position: 'absolute',
-            top: 6,
-            left: 6,
+            top: 0,
+            left: 0,
             width: fid,
             height: fid,
             backgroundColor: '#0f172a',
@@ -203,8 +138,8 @@ function OmrCameraGuideOverlay({ frameW, frameH, left, top }) {
         <View
           style={{
             position: 'absolute',
-            top: 6,
-            right: 6,
+            top: 0,
+            right: 0,
             width: fid,
             height: fid,
             backgroundColor: '#0f172a',
@@ -215,8 +150,8 @@ function OmrCameraGuideOverlay({ frameW, frameH, left, top }) {
         <View
           style={{
             position: 'absolute',
-            bottom: 6,
-            left: 6,
+            bottom: 0,
+            left: 0,
             width: fid,
             height: fid,
             backgroundColor: '#0f172a',
@@ -227,8 +162,8 @@ function OmrCameraGuideOverlay({ frameW, frameH, left, top }) {
         <View
           style={{
             position: 'absolute',
-            bottom: 6,
-            right: 6,
+            bottom: 0,
+            right: 0,
             width: fid,
             height: fid,
             backgroundColor: '#0f172a',
@@ -253,15 +188,24 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     pale: '#E8EAF6',
   };
 
-  const [loading, setLoading] = useState(true);
+  const [loadingTurmas, setLoadingTurmas] = useState(true);
+  const [turmaBusy, setTurmaBusy] = useState(false);
+  const [turmas, setTurmas] = useState([]);
+  const [turmaSel, setTurmaSel] = useState(null);
   const [provas, setProvas] = useState([]);
+  const [alunos, setAlunos] = useState([]);
   const [provaSel, setProvaSel] = useState(null);
+  const [alunoSel, setAlunoSel] = useState(null);
   const [fotoUri, setFotoUri] = useState(null);
   const [fotoMime, setFotoMime] = useState('image/jpeg');
   /** Base64 cru (sem prefixo) — envio JSON para a API, mais estável que multipart no Android/iOS. */
   const [fotoBase64, setFotoBase64] = useState(null);
-  const [enviando, setEnviando] = useState(false);
+  const [enviandoAnalise, setEnviandoAnalise] = useState(false);
+  const [enviandoRegistro, setEnviandoRegistro] = useState(false);
   const [ultimoResultado, setUltimoResultado] = useState(null);
+  /** lista | pesquisa — filtro de alunos */
+  const [abaAluno, setAbaAluno] = useState('lista');
+  const [filtroAluno, setFiltroAluno] = useState('');
   const cameraRef = useRef(null);
   const previewOmrBusyRef = useRef(false);
   const [camModal, setCamModal] = useState(false);
@@ -277,30 +221,77 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   const [liveOmrPollErro, setLiveOmrPollErro] = useState(null);
   /** Indica envio da prévia em curso (não bloqueia o obturador). */
   const [liveOmrEnviando, setLiveOmrEnviando] = useState(false);
+  /** Figura opcional no PDF entre gabaritos e lista detalhada + por questão (entre texto e gabarito). */
+  const [imagemPdfMeio, setImagemPdfMeio] = useState(null); // { uri, dataUrl }
+  const [imgQuestoesPdf, setImgQuestoesPdf] = useState({}); // ordem string -> dataUrl
 
   const pid = numId(user?.id);
   const pidOk = Number.isFinite(pid);
 
-  const carregar = useCallback(async () => {
+  const carregarTurmas = useCallback(async () => {
     if (!pidOk) return;
-    setLoading(true);
+    setLoadingTurmas(true);
     try {
       const baseUrl = await getApiUrl();
-      const res = await fetch(`${baseUrl}/professor/${pid}/provas`);
-      const data = await res.json();
-      setProvas(data.success ? data.lista || [] : []);
+      const res = await fetch(`${baseUrl}/professor/${pid}/turmas`);
+      const { data } = await lerJsonResposta(res);
+      setTurmas(data.success ? data.lista || [] : []);
       if (!data.success && data.message) Alert.alert('Aviso', data.message);
     } catch {
-      Alert.alert('Erro', 'Não foi possível carregar as provas.');
-      setProvas([]);
+      Alert.alert('Erro', 'Não foi possível carregar suas turmas.');
+      setTurmas([]);
     } finally {
-      setLoading(false);
+      setLoadingTurmas(false);
     }
   }, [pid, pidOk]);
 
   useEffect(() => {
-    carregar();
-  }, [carregar]);
+    carregarTurmas();
+  }, [carregarTurmas]);
+
+  useEffect(() => {
+    if (!pidOk || !turmaSel?.id) {
+      setTurmaBusy(false);
+      setProvas([]);
+      setAlunos([]);
+      setProvaSel(null);
+      setAlunoSel(null);
+      setUltimoResultado(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setTurmaBusy(true);
+      try {
+        const baseUrl = await getApiUrl();
+        const tid = numId(turmaSel.id);
+        const [rProvas, rAlunos] = await Promise.all([
+          fetch(`${baseUrl}/professor/${pid}/turmas/${tid}/provas`),
+          fetch(`${baseUrl}/professor/${pid}/turmas/${tid}/alunos`),
+        ]);
+        const { data: dataP } = await lerJsonResposta(rProvas);
+        const { data: dataA } = await lerJsonResposta(rAlunos);
+        if (cancelled) return;
+        setProvas(dataP.success ? dataP.lista || [] : []);
+        setAlunos(dataA.success ? dataA.lista || [] : []);
+        setProvaSel(null);
+        setAlunoSel(null);
+        setUltimoResultado(null);
+        if (!dataP.success && dataP.message) Alert.alert('Provas', dataP.message);
+        if (!dataA.success && dataA.message) Alert.alert('Alunos', dataA.message);
+      } catch {
+        if (!cancelled) {
+          setProvas([]);
+          setAlunos([]);
+        }
+      } finally {
+        if (!cancelled) setTurmaBusy(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pid, pidOk, turmaSel?.id]);
 
   useEffect(() => {
     if (!camModal) setCamPreviewLayout({ w: 0, h: 0 });
@@ -323,7 +314,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
         const baseUrl = await getApiUrl();
         const idProva = numId(provaSel.id);
         const res = await fetch(`${baseUrl}/professor/${pid}/provas/${idProva}`);
-        const data = await res.json();
+        const { data } = await lerJsonResposta(res);
         if (cancelled) return;
         if (data.success && Array.isArray(data.questoes)) {
           setGabaritoOficial(
@@ -349,11 +340,97 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     return leiturasFromOmrQuestoes(ultimoResultado?.questoes, len);
   }, [gabaritoOficial, ultimoResultado]);
 
-  const leituraPreviaCamera = useMemo(() => {
-    const len = gabaritoOficial.length;
-    if (!len) return { leituras: [], certezas: [] };
-    return leiturasFromOmrQuestoes(liveOmrResult?.questoes, len);
-  }, [gabaritoOficial, liveOmrResult]);
+  const liveOmrPreviewUri = useMemo(() => {
+    const p = liveOmrResult?.omr_preview;
+    return p?.retificado?.imagem || p?.entrada?.imagem || null;
+  }, [liveOmrResult]);
+
+  const alunosVisiveis = useMemo(() => {
+    const q = filtroAluno.trim().toLowerCase();
+    if (!q) return alunos;
+    return alunos.filter((a) => {
+      const nome = String(a?.nome ?? '').toLowerCase();
+      const ra = String(a?.ra ?? '').toLowerCase();
+      return nome.includes(q) || ra.includes(q.replace(/\s/g, ''));
+    });
+  }, [alunos, filtroAluno]);
+
+  const analiseJaFeitaSemGravar =
+    ultimoResultado?.success === true &&
+    ultimoResultado?.gravado !== true &&
+    Array.isArray(ultimoResultado?.questoes);
+
+  useEffect(() => {
+    setUltimoResultado(null);
+    setImagemPdfMeio(null);
+    setImgQuestoesPdf({});
+  }, [fotoUri]);
+
+  const escolherImagemPdfMeio = useCallback(async () => {
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        quality: 0.72,
+        base64: true,
+      });
+      if (r.canceled) return;
+      const a = r.assets[0];
+      const mime = a.mimeType && String(a.mimeType).startsWith('image/') ? a.mimeType : 'image/jpeg';
+      if (!a.base64) {
+        Alert.alert('Imagem', 'Não foi possível processar o arquivo. Tente outra foto.');
+        return;
+      }
+      const dataUrl = `data:${mime};base64,${a.base64}`;
+      if (dataUrl.length > LIMITE_CHARS_IMG_PDF_EXTRAS) {
+        Alert.alert(
+          'Imagem grande demais',
+          'Use uma foto mais leve ou outro recorte (limite aproximado de 1 MB em base64).',
+        );
+        return;
+      }
+      setImagemPdfMeio({ uri: a.uri, dataUrl });
+    } catch (e) {
+      Alert.alert('Imagem', e?.message || 'Falha ao abrir a galeria.');
+    }
+  }, []);
+
+  const escolherImagemQuestaoPdf = useCallback(async (ordem) => {
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        quality: 0.72,
+        base64: true,
+      });
+      if (r.canceled) return;
+      const a = r.assets[0];
+      const mime = a.mimeType && String(a.mimeType).startsWith('image/') ? a.mimeType : 'image/jpeg';
+      if (!a.base64) {
+        Alert.alert('Imagem', 'Não foi possível processar o arquivo.');
+        return;
+      }
+      const dataUrl = `data:${mime};base64,${a.base64}`;
+      if (dataUrl.length > LIMITE_CHARS_IMG_PDF_EXTRAS) {
+        Alert.alert(
+          'Imagem grande demais',
+          'Use uma imagem menor (limite ~1 MB em base64 por figura extra).',
+        );
+        return;
+      }
+      setImgQuestoesPdf((prev) => ({ ...prev, [String(ordem)]: dataUrl }));
+    } catch (e) {
+      Alert.alert('Imagem', e?.message || 'Falha ao abrir a galeria.');
+    }
+  }, []);
+
+  const removerImagemQuestaoPdf = useCallback((ordem) => {
+    setImgQuestoesPdf((prev) => {
+      const n = { ...prev };
+      delete n[String(ordem)];
+      return n;
+    });
+  }, []);
 
   const postOmrTesteJson = useCallback(
     async (base64SemPrefixo, mime) => {
@@ -477,15 +554,18 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     }
   };
 
-  const enviarTesteOmr = async () => {
-    if (!provaSel || !fotoUri || !pidOk) {
-      Alert.alert('Atenção', 'Escolha uma prova e uma foto antes de analisar.');
+  const analisarImagemOmr = async () => {
+    const idProva = numId(provaSel?.id);
+    if (!pidOk || !fotoUri) {
+      Alert.alert('Atenção', 'Escolha uma prova e uma foto do gabarito antes de analisar.');
       return;
     }
-    const idProva = numId(provaSel.id);
-    if (!Number.isFinite(idProva)) return;
+    if (!Number.isFinite(idProva) || !provaSel) {
+      Alert.alert('Atenção', 'Escolha a prova desta turma.');
+      return;
+    }
 
-    setEnviando(true);
+    setEnviandoAnalise(true);
     setUltimoResultado(null);
     try {
       let data;
@@ -517,9 +597,115 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       }
       setUltimoResultado(data);
     } catch (e) {
+      Alert.alert('Erro', e?.message || 'Falha ao analisar a imagem.');
+    } finally {
+      setEnviandoAnalise(false);
+    }
+  };
+
+  const enviarRegistrarCorrecaoAluno = async () => {
+    const tid = numId(turmaSel?.id);
+    const aid = numId(alunoSel?.id);
+    const idProva = numId(provaSel?.id);
+    if (!pidOk || !fotoUri) {
+      Alert.alert('Atenção', 'Selecione a foto da capa (gabarito) antes de enviar ao aluno.');
+      return;
+    }
+    if (!Number.isFinite(tid) || !turmaSel) {
+      Alert.alert('Atenção', 'Escolha a turma.');
+      return;
+    }
+    if (!Number.isFinite(idProva) || !provaSel) {
+      Alert.alert('Atenção', 'Escolha a prova desta turma.');
+      return;
+    }
+    if (!Number.isFinite(aid) || !alunoSel) {
+      Alert.alert('Atenção', 'Escolha o aluno que fez esta prova.');
+      return;
+    }
+    if (ultimoResultado?.gravado) {
+      Alert.alert('Já registrado', 'Esta sessão já foi enviada ao aluno. Troque a foto ou o aluno para registrar outra.');
+      return;
+    }
+    if (!analiseJaFeitaSemGravar) {
+      Alert.alert(
+        'Analise primeiro',
+        'Use «Analisar gabarito» para conferir a leitura antes de registrar a nota no sistema.',
+      );
+      return;
+    }
+
+    setEnviandoRegistro(true);
+    try {
+      let data;
+      const baseUrl = await getApiUrl();
+      const url = `${baseUrl}/professor/${pid}/turmas/${tid}/provas/${idProva}/registrar-correcao-aluno/${aid}`;
+
+      const extrasPayload = {};
+      if (imagemPdfMeio?.dataUrl) extrasPayload.imagem_pdf_meio = imagemPdfMeio.dataUrl;
+      const porOrdem = {};
+      Object.entries(imgQuestoesPdf).forEach(([k, v]) => {
+        if (typeof v === 'string' && /^data:image\//i.test(v) && v.length <= LIMITE_CHARS_IMG_PDF_EXTRAS) {
+          porOrdem[k] = v;
+        }
+      });
+      if (Object.keys(porOrdem).length) extrasPayload.imagens_por_ordem = porOrdem;
+
+      if (fotoBase64) {
+        const mimeFix = fotoMime && String(fotoMime).startsWith('image/') ? fotoMime : 'image/jpeg';
+        const bodyJson = {
+          imagem: `data:${mimeFix};base64,${fotoBase64}`,
+          ...extrasPayload,
+        };
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(bodyJson),
+        });
+        const raw = await res.text();
+        try {
+          data = raw ? JSON.parse(raw) : {};
+        } catch {
+          Alert.alert('Servidor', `Resposta não JSON (HTTP ${res.status}).`);
+          return;
+        }
+        if (!data.success) {
+          Alert.alert('Correção', data.message || `Erro HTTP ${res.status}`);
+          return;
+        }
+      } else {
+        const form = new FormData();
+        const nomeArq = fotoUri.split('/').pop() || 'cartao.jpg';
+        const ext = fotoMime === 'image/png' ? 'png' : 'jpg';
+        form.append('foto', {
+          uri: fotoUri,
+          name: nomeArq.includes('.') ? nomeArq : `cartao.${ext}`,
+          type: fotoMime || 'image/jpeg',
+        });
+        if (Object.keys(extrasPayload).length) {
+          form.append('extras', JSON.stringify(extrasPayload));
+        }
+        const res = await fetch(url, { method: 'POST', body: form });
+        const raw = await res.text();
+        try {
+          data = raw ? JSON.parse(raw) : {};
+        } catch {
+          Alert.alert('Servidor', `Resposta não JSON (HTTP ${res.status}).`);
+          return;
+        }
+        if (!data.success) {
+          Alert.alert('Correção', data.message || `Erro HTTP ${res.status}`);
+          return;
+        }
+      }
+      setUltimoResultado(data);
+      if (data.gravado) {
+        Alert.alert('Salvo', 'Nota e gabarito ficam disponíveis para o aluno na área dele.');
+      }
+    } catch (e) {
       Alert.alert('Erro', e?.message || 'Falha ao enviar a imagem.');
     } finally {
-      setEnviando(false);
+      setEnviandoRegistro(false);
     }
   };
 
@@ -542,11 +728,11 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
         <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Correção por foto (laboratório)</Text>
+        <Text style={styles.headerTitle}>Correção por foto (OMR)</Text>
         <View style={{ width: 44 }} />
       </View>
 
-      {loading ? (
+      {loadingTurmas ? (
         <View style={styles.centered}>
           <ActivityIndicator size="large" color={blueTheme.secondary} />
         </View>
@@ -557,33 +743,34 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
             <Text style={styles.avisoTxt}>
               <Text style={{ fontWeight: 'bold' }}>Como fotografar:</Text> use o botão Câmera: aparece um guia na tela —
               encaixe os <Text style={{ fontWeight: 'bold' }}>quatro quadrados pretos</Text> da capa nos cantos do retângulo
-              (eles ficam numa faixa clara fora das tabelas). Folha reta, luz uniforme, bolhas bem preenchidas com caneta
-              escura.
+              amarelo (quadrados nos <Text style={{ fontWeight: 'bold' }}>cantos externos</Text> da moldura tracejada,
+              mesma largura útil da folha que nome/RA). Na câmera, só aparece a pré-visualização que o servidor
+              monta a partir da foto. Folha reta, luz uniforme, bolhas bem preenchidas com caneta escura.
             </Text>
           </View>
 
           <View style={styles.avisoLegal}>
-            <MaterialCommunityIcons name="shield-alert-outline" size={22} color="#B71C1C" style={{ marginRight: 10 }} />
+            <MaterialCommunityIcons name="information-outline" size={22} color="#01579B" style={{ marginRight: 10 }} />
             <Text style={styles.avisoLegalTxt}>
-              <Text style={{ fontWeight: 'bold' }}>Não é nota oficial.</Text> Esta tela é um laboratório de leitura
-              automática. Só use nota para decisão real após conferência humana ou outro processo aprovado pela
-              instituição.
+              <Text style={{ fontWeight: 'bold' }}>Fluxo turma → prova → aluno.</Text> Selecione a turma e a prova,
+              fotografe ou escolha a imagem da tabela do gabarito e toque em <Text style={{ fontWeight: 'bold' }}>Analisar gabarito</Text>
+              para ver a nota calculada pela leitura. Depois escolha o aluno e use <Text style={{ fontWeight: 'bold' }}>Salvar correção para o aluno</Text>
+              para gravar na área dele.
             </Text>
           </View>
 
-          <Text style={styles.section}>1. Prova</Text>
-          {provas.length === 0 ? (
-            <Text style={styles.hint}>Nenhuma prova sua. Crie uma em &quot;Elaborar prova&quot;.</Text>
+          <Text style={styles.section}>1. Turma</Text>
+          {turmas.length === 0 ? (
+            <Text style={styles.hint}>Nenhuma turma atribuída a você.</Text>
           ) : (
-            provas.slice(0, 15).map((p) => {
-              const sel = provaSel?.id === p.id;
+            turmas.map((t) => {
+              const sel = turmaSel?.id === t.id;
               return (
                 <TouchableOpacity
-                  key={p.id}
+                  key={t.id}
                   style={[styles.provaRow, sel && styles.provaRowSel]}
                   onPress={() => {
-                    setProvaSel(p);
-                    setUltimoResultado(null);
+                    setTurmaSel(t);
                   }}
                 >
                   <MaterialCommunityIcons
@@ -592,61 +779,141 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                     color={sel ? blueTheme.secondary : '#9E9E9E'}
                   />
                   <View style={{ flex: 1, marginLeft: 10 }}>
-                    <Text style={styles.provaTit}>{p.titulo}</Text>
-                    <Text style={styles.provaSub}>
-                      {p.nome_materia} · {p.nome_turma}
-                    </Text>
+                    <Text style={styles.provaTit}>{t.nome_turma}</Text>
+                    <Text style={styles.provaSub}>{t.periodo || 'Turma'}</Text>
                   </View>
                 </TouchableOpacity>
               );
             })
           )}
 
+          {turmaBusy ? (
+            <View style={{ alignItems: 'center', paddingVertical: 14 }}>
+              <ActivityIndicator color={blueTheme.secondary} />
+              <Text style={[styles.hint, { marginTop: 8 }]}>Carregando provas e alunos...</Text>
+            </View>
+          ) : turmaSel ? (
+            <>
+              <Text style={styles.section}>2. Prova (desta turma)</Text>
+              {provas.length === 0 ? (
+                <Text style={styles.hint}>Nenhuma prova desta turma. Crie em &quot;Elaborar prova&quot; vinculando esta turma.</Text>
+              ) : (
+                provas.map((p) => {
+                  const sel = provaSel?.id === p.id;
+                  return (
+                    <TouchableOpacity
+                      key={p.id}
+                      style={[styles.provaRow, sel && styles.provaRowSel]}
+                      onPress={() => {
+                        setProvaSel(p);
+                        setUltimoResultado(null);
+                      }}
+                    >
+                      <MaterialCommunityIcons
+                        name={sel ? 'radiobox-marked' : 'radiobox-blank'}
+                        size={22}
+                        color={sel ? blueTheme.secondary : '#9E9E9E'}
+                      />
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <Text style={styles.provaTit}>{p.titulo}</Text>
+                        <Text style={styles.provaSub}>{p.nome_materia}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+
+              <Text style={styles.section}>3. Aluno</Text>
+              {alunos.length === 0 ? (
+                <Text style={styles.hint}>Nenhum aluno cadastrado nesta turma.</Text>
+              ) : (
+                <>
+                  <View style={styles.alunoAbaWrap}>
+                    <TouchableOpacity
+                      style={[styles.alunoAba, abaAluno === 'lista' && styles.alunoAbaSel]}
+                      onPress={() => {
+                        setAbaAluno('lista');
+                        setFiltroAluno('');
+                      }}
+                    >
+                      <Text style={[styles.alunoAbaTxt, abaAluno === 'lista' && styles.alunoAbaTxtSel]}>Todos</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.alunoAba, abaAluno === 'pesquisa' && styles.alunoAbaSel]}
+                      onPress={() => setAbaAluno('pesquisa')}
+                    >
+                      <Text style={[styles.alunoAbaTxt, abaAluno === 'pesquisa' && styles.alunoAbaTxtSel]}>Pesquisar</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {abaAluno === 'pesquisa' ? (
+                    <TextInput
+                      style={styles.alunoBuscaInput}
+                      placeholder="Nome ou RA do aluno"
+                      placeholderTextColor="#9E9E9E"
+                      value={filtroAluno}
+                      onChangeText={setFiltroAluno}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                  ) : null}
+                  {(abaAluno === 'pesquisa' ? alunosVisiveis : alunos).length === 0 ? (
+                    <Text style={styles.hint}>
+                      Nenhum aluno encontrado{filtroAluno.trim() ? ' com este filtro' : ''}.
+                    </Text>
+                  ) : (
+                    (abaAluno === 'pesquisa' ? alunosVisiveis : alunos).map((a) => {
+                      const sel = alunoSel?.id === a.id;
+                      return (
+                        <TouchableOpacity
+                          key={a.id}
+                          style={[styles.provaRow, sel && styles.provaRowSel]}
+                          onPress={() => {
+                            setAlunoSel(a);
+                          }}
+                        >
+                          <MaterialCommunityIcons
+                            name={sel ? 'radiobox-marked' : 'radiobox-blank'}
+                            size={22}
+                            color={sel ? blueTheme.secondary : '#9E9E9E'}
+                          />
+                          <View style={{ flex: 1, marginLeft: 10 }}>
+                            <Text style={styles.provaTit}>{a.nome}</Text>
+                            <Text style={styles.provaSub}>RA {a.ra || '—'}</Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <Text style={styles.hint}>Primeiro escolha uma turma para listar provas e alunos.</Text>
+          )}
+
           {provaSel ? (
             <View style={styles.gabPrevCard}>
-              <Text style={styles.gabPrevCardTit}>Gabarito</Text>
+              <Text style={styles.gabPrevCardTit}>Gabarito (oficial × leitura desta foto)</Text>
               {gabaritoOficialLoad ? (
                 <ActivityIndicator style={{ marginVertical: 16 }} color={blueTheme.secondary} />
               ) : gabaritoOficial.length > 0 ? (
-                <View style={styles.gabPrevStack}>
-                  <View style={styles.gabPrevBlock}>
-                    <Text style={styles.gabPrevHalfTit}>Oficial (cadastro)</Text>
-                    <ScrollView
-                      style={styles.gabPrevHalfScroll}
-                      nestedScrollEnabled
-                      showsVerticalScrollIndicator
-                    >
-                      <MiniGabaritoCorretoPreview alternativas={gabaritoOficial} compact={false} />
-                    </ScrollView>
-                  </View>
-                  <View style={styles.gabPrevBlock}>
-                    <Text style={[styles.gabPrevHalfTit, styles.gabPrevHalfTitRead]}>Leitura na foto (app)</Text>
-                    {Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0 ? (
-                      <ScrollView
-                        style={styles.gabPrevHalfScroll}
-                        nestedScrollEnabled
-                        showsVerticalScrollIndicator
-                      >
-                        <MiniGabaritoCorretoPreview
-                          alternativas={leituraNaFoto.leituras}
-                          certezas={leituraNaFoto.certezas}
-                          compact={false}
-                        />
-                      </ScrollView>
-                    ) : (
-                      <Text style={styles.gabPrevPlaceholder}>
-                        Use &quot;Analisar imagem (teste)&quot; para ver aqui o que o app leu.
-                      </Text>
-                    )}
-                  </View>
-                </View>
+                <GabaritoOficialVersusLeitura
+                  oficial={gabaritoOficial}
+                  leituras={
+                    Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0
+                      ? leituraNaFoto.leituras
+                      : undefined
+                  }
+                  certezas={leituraNaFoto.certezas}
+                  placeholderDireita="Depois que você analisar o gabarito (botão «Analisar gabarito»), aparece aqui o que foi lido nesta foto."
+                />
               ) : (
                 <Text style={styles.hint}>Não foi possível carregar as respostas desta prova.</Text>
               )}
             </View>
           ) : null}
 
-          <Text style={styles.section}>2. Foto do gabarito (tabelas de bolhas visíveis)</Text>
+          <Text style={styles.section}>Foto da tabela do gabarito (bolhas A–E visíveis)</Text>
           <View style={styles.rowBtns}>
             <TouchableOpacity style={[styles.secBtn, { borderColor: blueTheme.secondary }]} onPress={pedirCamera}>
               <MaterialCommunityIcons name="camera" size={22} color={blueTheme.secondary} />
@@ -664,23 +931,32 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           )}
 
           <TouchableOpacity
-            style={[styles.btnPrincipal, (!provaSel || !fotoUri || enviando) && styles.btnDisabled]}
-            onPress={enviarTesteOmr}
-            disabled={!provaSel || !fotoUri || enviando}
+            style={[
+              styles.btnAnalisar,
+              (!provaSel || !fotoUri || enviandoAnalise || turmaBusy) && styles.btnDisabled,
+            ]}
+            onPress={analisarImagemOmr}
+            disabled={!provaSel || !fotoUri || enviandoAnalise || turmaBusy}
           >
-            {enviando ? (
-              <ActivityIndicator color="#FFF" />
+            {enviandoAnalise ? (
+              <ActivityIndicator color="#1A237E" />
             ) : (
               <>
-                <MaterialCommunityIcons name="chart-bubble" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                <Text style={styles.btnPrincipalTxt}>Analisar imagem (teste)</Text>
+                <MaterialCommunityIcons name="text-search" size={22} color="#1A237E" style={{ marginRight: 8 }} />
+                <Text style={styles.btnAnalisarTxt}>Analisar gabarito</Text>
               </>
             )}
           </TouchableOpacity>
+          <Text style={[styles.hint, { marginTop: -4, marginBottom: 14 }]}>
+            Confira na caixa Gabarito (oficial × leitura) e o resultado por questão logo abaixo. Depois de conferir,
+            registre ao aluno usando o botão «Salvar correção» ao final da leitura.
+          </Text>
 
           {ultimoResultado && (
             <View style={styles.resultCard}>
-              <Text style={styles.resultTit}>Resultado do teste</Text>
+              <Text style={styles.resultTit}>
+                {ultimoResultado.gravado ? 'Correção salva (visível ao aluno)' : 'Resultado da leitura'}
+              </Text>
               <Text style={styles.resultNota}>
                 {ultimoResultado.nota_confiavel_zero_dez != null ? (
                   <>
@@ -718,50 +994,102 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                 </Text>
               ) : null}
 
-              {ultimoResultado.omr_preview?.entrada?.imagem ? (
+              {ultimoResultado.omr_preview?.retificado?.imagem ? (
                 <View style={styles.previewOmrWrap}>
-                  <Text style={styles.questoesTit}>Imagens (servidor)</Text>
+                  <Text style={styles.questoesTit}>Área que o servidor usa para ler (retificada)</Text>
+                  <Image
+                    source={{ uri: ultimoResultado.omr_preview.retificado.imagem }}
+                    style={styles.previewOmrImg}
+                    resizeMode="contain"
+                  />
+                </View>
+              ) : ultimoResultado.omr_preview?.entrada?.imagem ? (
+                <View style={styles.previewOmrWrap}>
+                  <Text style={styles.questoesTit}>Foto recebida (retificado não disponível)</Text>
                   <Image
                     source={{ uri: ultimoResultado.omr_preview.entrada.imagem }}
                     style={styles.previewOmrImg}
                     resizeMode="contain"
                   />
-                  {ultimoResultado.omr_preview.retificado?.imagem ? (
-                    <Image
-                      source={{ uri: ultimoResultado.omr_preview.retificado.imagem }}
-                      style={[styles.previewOmrImg, { marginTop: 10 }]}
-                      resizeMode="contain"
-                    />
-                  ) : null}
                 </View>
               ) : null}
 
               {Array.isArray(ultimoResultado.questoes) && ultimoResultado.questoes.length > 0 ? (
                 <View style={styles.questoesWrap}>
                   <Text style={styles.questoesTit}>Por questão</Text>
+
+                  {!ultimoResultado.gravado && analiseJaFeitaSemGravar ? (
+                    <View style={styles.pdfExtrasBox}>
+                      <Text style={styles.pdfExtrasTit}>Figuras extras no gabarito corrigido (PDF)</Text>
+                      <Text style={styles.pdfExtrasHint}>
+                        A foto tirada/enviada aqui já entra automaticamente no PDF do aluno. Opcionalmente, adicione uma
+                        figura geral antes do detalhe das questões, ou uma figura por questão (entre o enunciado e o
+                        destaque da alternativa correta no PDF).
+                      </Text>
+                      <TouchableOpacity style={styles.btnMiniOutline} onPress={escolherImagemPdfMeio}>
+                        <MaterialCommunityIcons name="image-plus-outline" size={22} color="#3949AB" />
+                        <Text style={styles.btnMiniOutlineTxt}>Imagem antes do texto das questões (PDF)</Text>
+                      </TouchableOpacity>
+                      {imagemPdfMeio ? (
+                        <View style={styles.miniPrevRow}>
+                          <Image source={{ uri: imagemPdfMeio.uri }} style={styles.miniPrevImg} resizeMode="cover" />
+                          <TouchableOpacity hitSlop={8} onPress={() => setImagemPdfMeio(null)}>
+                            <Text style={styles.miniLink}>Remover figura global</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
+
                   {ultimoResultado.questoes.map((q) => (
-                    <View key={q.ordem} style={styles.questaoRow}>
-                      <Text style={styles.questaoOrdem}>Q{q.ordem}</Text>
-                      <Text style={styles.questaoDet}>
-                        {q.alerta_multi_marca
-                          ? 'possíveis múltiplas marcas (?)'
-                          : q.leitura === '?'
-                            ? 'sem marca detectada (?)'
-                            : `leu ${q.leitura}`}
-                        {!q.certeza ? ' (incerta)' : ''} · gabarito {q.gabarito}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.questaoFlag,
-                          q.leitura === '?' || !q.certeza || q.alerta_multi_marca
-                            ? styles.questaoIncerto
-                            : q.acertou
-                              ? styles.questaoOk
-                              : styles.questaoErr,
-                        ]}
-                      >
-                        {q.leitura === '?' || !q.certeza || q.alerta_multi_marca ? '…' : q.acertou ? '✓' : '✗'}
-                      </Text>
+                    <View key={q.ordem} style={styles.questaoBlocPdf}>
+                      <View style={styles.questaoRow}>
+                        <Text style={styles.questaoOrdem}>Q{q.ordem}</Text>
+                        <Text style={styles.questaoDet}>
+                          {q.alerta_multi_marca
+                            ? 'possíveis múltiplas marcas (?)'
+                            : q.leitura === '?'
+                              ? 'sem marca detectada (?)'
+                              : `leu ${q.leitura}`}
+                          {!q.certeza ? ' (incerta)' : ''} · gabarito {q.gabarito}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.questaoFlag,
+                            q.leitura === '?' || !q.certeza || q.alerta_multi_marca
+                              ? styles.questaoIncerto
+                              : q.acertou
+                                ? styles.questaoOk
+                                : styles.questaoErr,
+                          ]}
+                        >
+                          {q.leitura === '?' || !q.certeza || q.alerta_multi_marca ? '…' : q.acertou ? '✓' : '✗'}
+                        </Text>
+                      </View>
+                      {!ultimoResultado.gravado && analiseJaFeitaSemGravar ? (
+                        <View style={styles.questaoPdfImgRow}>
+                          {imgQuestoesPdf[String(q.ordem)] ? (
+                            <View style={styles.miniPrevRowFlat}>
+                              <Image
+                                source={{ uri: imgQuestoesPdf[String(q.ordem)] }}
+                                style={styles.miniPrevImgSq}
+                                resizeMode="cover"
+                              />
+                              <TouchableOpacity hitSlop={8} onPress={() => removerImagemQuestaoPdf(q.ordem)}>
+                                <Text style={styles.miniLink}>Remover figura no PDF · Q{q.ordem}</Text>
+                              </TouchableOpacity>
+                            </View>
+                          ) : (
+                            <TouchableOpacity
+                              style={styles.btnQuestaoPdfImg}
+                              onPress={() => escolherImagemQuestaoPdf(q.ordem)}
+                            >
+                              <MaterialCommunityIcons name="image-outline" size={18} color="#757575" />
+                              <Text style={styles.btnQuestaoPdfTxt}>Figura opcional nesta questão (PDF)</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      ) : null}
                     </View>
                   ))}
                 </View>
@@ -783,6 +1111,41 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
               )}
             </View>
           )}
+
+          <TouchableOpacity
+            style={[
+              styles.btnPrincipal,
+              (!turmaSel ||
+                !provaSel ||
+                !alunoSel ||
+                !fotoUri ||
+                !analiseJaFeitaSemGravar ||
+                !!ultimoResultado?.gravado ||
+                enviandoRegistro ||
+                turmaBusy) &&
+                styles.btnDisabled,
+            ]}
+            onPress={enviarRegistrarCorrecaoAluno}
+            disabled={
+              !turmaSel ||
+              !provaSel ||
+              !alunoSel ||
+              !fotoUri ||
+              !analiseJaFeitaSemGravar ||
+              !!ultimoResultado?.gravado ||
+              enviandoRegistro ||
+              turmaBusy
+            }
+          >
+            {enviandoRegistro ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <>
+                <MaterialCommunityIcons name="cloud-upload-outline" size={22} color="#FFF" style={{ marginRight: 8 }} />
+                <Text style={styles.btnPrincipalTxt}>Salvar correção para o aluno</Text>
+              </>
+            )}
+          </TouchableOpacity>
         </ScrollView>
       )}
 
@@ -795,68 +1158,28 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
         <SafeAreaView style={styles.camModalRoot} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.camInstrWrap}>
             <Text style={styles.camInstr}>
-              Alinhe os quadrados pretos da capa com os cantos do guia amarelo. A prévia OMR é enviada ao servidor
-              automaticamente a cada 1 segundo e aparece no mini gabarito (prova selecionada e internet).
+              Enquadre a folha para os <Text style={{ fontWeight: 'bold' }}>quatro quadrados pretos</Text> coincidirem com
+              os cantos do guia amarelo (nos extremos da moldura tracejada, largura da área do gabarito na folha). Abaixo:
+              só a pré-visualização que o servidor gera a cada ~1 s (prova selecionada e internet).
             </Text>
             {liveOmrPollErro ? <Text style={styles.camInstrErro}>{liveOmrPollErro}</Text> : null}
           </View>
-          {gabaritoOficial.length > 0 ? (
-            <View style={styles.camGabaritoCardWrap}>
-              <View style={[styles.gabPrevCard, styles.camGabaritoCard]}>
-                <Text style={styles.gabPrevCardTit}>Gabarito</Text>
-                <View style={styles.gabPrevStack}>
-                  <View style={styles.gabPrevBlock}>
-                    <Text style={styles.gabPrevHalfTit}>Oficial (cadastro)</Text>
-                    <ScrollView
-                      style={styles.gabPrevHalfScroll}
-                      nestedScrollEnabled
-                      showsVerticalScrollIndicator
-                    >
-                      <MiniGabaritoCorretoPreview alternativas={gabaritoOficial} compact={false} />
-                    </ScrollView>
-                  </View>
-                  <View style={styles.gabPrevBlock}>
-                    <Text style={[styles.gabPrevHalfTit, styles.gabPrevHalfTitRead]}>
-                      {liveOmrResult
-                        ? `Prévia (câmera agora)${liveOmrEnviando ? ' · atualizando…' : ''}`
-                        : 'Leitura na foto (app)'}
-                    </Text>
-                    {liveOmrResult && leituraPreviaCamera.leituras.length > 0 ? (
-                      <ScrollView
-                        style={styles.gabPrevHalfScroll}
-                        nestedScrollEnabled
-                        showsVerticalScrollIndicator
-                      >
-                        <MiniGabaritoCorretoPreview
-                          alternativas={leituraPreviaCamera.leituras}
-                          certezas={leituraPreviaCamera.certezas}
-                          compact={false}
-                        />
-                      </ScrollView>
-                    ) : Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0 ? (
-                      <ScrollView
-                        style={styles.gabPrevHalfScroll}
-                        nestedScrollEnabled
-                        showsVerticalScrollIndicator
-                      >
-                        <MiniGabaritoCorretoPreview
-                          alternativas={leituraNaFoto.leituras}
-                          certezas={leituraNaFoto.certezas}
-                          compact={false}
-                        />
-                      </ScrollView>
-                    ) : (
-                      <Text style={styles.gabPrevPlaceholder}>
-                        {!provaSel || !pidOk
-                          ? 'Selecione uma prova na tela principal para ativar a prévia automática.'
-                          : 'Aguarde: a prévia atualiza a cada 1 s com o enquadramento atual da câmera.'}
-                      </Text>
-                    )}
-                  </View>
-                </View>
+          <View style={styles.camOmrStrip}>
+            {liveOmrPreviewUri ? (
+              <Image source={{ uri: liveOmrPreviewUri }} style={styles.camOmrStripImg} resizeMode="contain" />
+            ) : (
+              <Text style={styles.camOmrStripPlaceholder}>
+                {provaSel && pidOk
+                  ? 'A prévia OMR aparece aqui após a primeira foto enviada (~1 s).'
+                  : 'Selecione uma prova na tela anterior para ativar a prévia.'}
+              </Text>
+            )}
+            {liveOmrEnviando ? (
+              <View style={styles.camOmrStripOverlay}>
+                <ActivityIndicator color="#FFEB3B" size="large" />
               </View>
-            </View>
-          ) : null}
+            ) : null}
+          </View>
           <View
             style={styles.camPreviewWrap}
             onLayout={(e) => {
@@ -934,15 +1257,15 @@ const styles = StyleSheet.create({
   avisoTxt: { flex: 1, color: '#5D4037', fontSize: 13, lineHeight: 20 },
   avisoLegal: {
     flexDirection: 'row',
-    backgroundColor: '#FFEBEE',
+    backgroundColor: '#E3F2FD',
     padding: 14,
     borderRadius: 14,
     marginBottom: 18,
     alignItems: 'flex-start',
     borderWidth: 1,
-    borderColor: '#FFCDD2',
+    borderColor: '#90CAF9',
   },
-  avisoLegalTxt: { flex: 1, color: '#B71C1C', fontSize: 13, lineHeight: 20 },
+  avisoLegalTxt: { flex: 1, color: '#01579B', fontSize: 13, lineHeight: 20 },
   section: {
     fontSize: 12,
     fontWeight: 'bold',
@@ -987,7 +1310,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A237E',
     paddingVertical: 15,
     borderRadius: 14,
-    marginTop: 8,
+    marginTop: 16,
   },
   btnDisabled: { opacity: 0.45 },
   btnPrincipalTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
@@ -1040,8 +1363,75 @@ const styles = StyleSheet.create({
   questaoOk: { color: '#2E7D32' },
   questaoErr: { color: '#C62828' },
   questaoIncerto: { color: '#F57C00' },
+  pdfExtrasBox: {
+    marginBottom: 14,
+    padding: 12,
+    backgroundColor: '#F5F7FF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#C5CAE9',
+  },
+  pdfExtrasTit: { fontSize: 13, fontWeight: 'bold', color: '#1A237E', marginBottom: 8 },
+  pdfExtrasHint: { fontSize: 12, color: '#546E7A', lineHeight: 18, marginBottom: 12 },
+  btnMiniOutline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#3949AB',
+    backgroundColor: '#FFF',
+    marginBottom: 8,
+    gap: 8,
+  },
+  btnMiniOutlineTxt: { fontSize: 13, fontWeight: '600', color: '#3949AB' },
+  miniPrevRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4, gap: 12 },
+  miniPrevRowFlat: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
+  miniPrevImg: { width: 72, height: 72, borderRadius: 8, backgroundColor: '#EEE', borderWidth: 1, borderColor: '#E0E0E0' },
+  miniPrevImgSq: { width: 56, height: 56, borderRadius: 8, backgroundColor: '#EEE', borderWidth: 1, borderColor: '#E0E0E0' },
+  miniLink: { fontSize: 13, color: '#C62828', fontWeight: '600' },
+  questaoBlocPdf: { marginBottom: 10 },
+  questaoPdfImgRow: {
+    paddingLeft: 46,
+    paddingTop: 4,
+    paddingBottom: 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#EEEEEE',
+  },
+  btnQuestaoPdfImg: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+  },
+  btnQuestaoPdfTxt: { fontSize: 12, color: '#546E7A', fontWeight: '600' },
   camModalRoot: { flex: 1, backgroundColor: '#000' },
-  camInstrWrap: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10 },
+  camInstrWrap: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 6 },
+  camOmrStrip: {
+    height: 118,
+    backgroundColor: '#0a0a0a',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#333',
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  camOmrStripImg: { width: '100%', height: '100%' },
+  camOmrStripPlaceholder: {
+    textAlign: 'center',
+    color: '#888',
+    fontSize: 12,
+    paddingHorizontal: 16,
+    lineHeight: 18,
+  },
+  camOmrStripOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  camPreviewWrap: { flex: 1, backgroundColor: '#000' },
   camInstr: { color: '#fff', fontSize: 14, textAlign: 'center', lineHeight: 21 },
   camInstrErro: {
     color: '#FFAB91',
@@ -1050,7 +1440,6 @@ const styles = StyleSheet.create({
     marginTop: 8,
     lineHeight: 18,
   },
-  camPreviewWrap: { flex: 1, backgroundColor: '#000' },
   camBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1089,77 +1478,44 @@ const styles = StyleSheet.create({
     borderColor: '#E8EAF6',
   },
   gabPrevCardTit: { fontSize: 15, fontWeight: 'bold', color: '#1A237E', marginBottom: 10 },
-  gabPrevStack: { flexDirection: 'column', gap: 16 },
-  gabPrevBlock: { width: '100%' },
-  gabPrevHalfTit: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#3949AB',
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+  alunoAbaWrap: {
+    flexDirection: 'row',
+    marginBottom: 10,
+    backgroundColor: '#EEE',
+    borderRadius: 10,
+    padding: 4,
+    alignSelf: 'stretch',
   },
-  gabPrevHalfTitRead: { color: '#E65100' },
-  gabPrevHalfScroll: { maxHeight: 280 },
-  gabPrevPlaceholder: { fontSize: 12, color: '#888', lineHeight: 18, fontStyle: 'italic', paddingVertical: 8 },
-  gabPrevInner: { paddingBottom: 4 },
-  gabPrevInnerC: { paddingVertical: 2 },
-  gabPrevCols: { flexDirection: 'row', gap: 14, alignItems: 'flex-start' },
-  gabPrevColsCompact: { gap: 8 },
-  gabPrevCol: { minWidth: 0 },
-  gabPrevColGrow: { flex: 1 },
-  gabPrevColFixed: { width: 112 },
-  gabPrevRow: {
+  alunoAba: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  alunoAbaSel: { backgroundColor: '#FFF' },
+  alunoAbaTxt: { fontSize: 14, color: '#666', fontWeight: '600' },
+  alunoAbaTxtSel: { color: '#1A237E' },
+  alunoBuscaInput: {
+    backgroundColor: '#FFF',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 10,
+    fontSize: 15,
+    color: '#333',
+  },
+  btnAnalisar: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 5,
-  },
-  gabPrevRowC: { marginBottom: 2, minHeight: 18 },
-  gabPrevQ: { width: 26, fontSize: 12, fontWeight: '800', color: '#1A237E' },
-  gabPrevQC: { width: 18, fontSize: 10, fontWeight: '800', color: '#ECEFF1' },
-  gabPrevBubble: {
-    width: 15,
-    height: 15,
-    borderRadius: 8,
+    justifyContent: 'center',
+    backgroundColor: '#E8EAF6',
+    paddingVertical: 15,
+    borderRadius: 14,
+    marginTop: 8,
     borderWidth: 2,
-    borderColor: '#1e293b',
-    marginHorizontal: 2,
-    backgroundColor: '#fff',
+    borderColor: '#3949AB',
   },
-  gabPrevBubbleMarked: {
-    backgroundColor: '#1e293b',
-    borderColor: '#0f172a',
-  },
-  gabPrevBubbleMarkedUncert: {
-    backgroundColor: '#EF6C00',
-    borderColor: '#E65100',
-  },
-  gabPrevBubbleC: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: '#90A4AE',
-    marginHorizontal: 1,
-    backgroundColor: '#fff',
-  },
-  gabPrevBubbleMarkedC: {
-    backgroundColor: '#1e293b',
-    borderColor: '#ECEFF1',
-  },
-  gabPrevBubbleMarkedCUncert: {
-    backgroundColor: '#EF6C00',
-    borderColor: '#FFF3E0',
-  },
-  camGabaritoCardWrap: {
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    paddingBottom: 4,
-    flexShrink: 0,
-    backgroundColor: '#000',
-  },
-  camGabaritoCard: {
-    marginBottom: 0,
-    marginTop: 0,
-  },
+  btnAnalisarTxt: { color: '#1A237E', fontWeight: 'bold', fontSize: 16 },
 });

@@ -13,8 +13,10 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+import { lerJsonResposta } from '../../utils/fetchJson';
 import CalendarioAcademico from '../CalendarioAcademico';
 import MateriaisAluno from './MateriaisAluno';
+import CorrecoesProvaAluno from './CorrecoesProvaAluno';
 
 const TIPO_INFO = {
   prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
@@ -72,7 +74,7 @@ export default function HomeAluno({ user, onLogout }) {
     try {
       const apiUrl = await getApiUrl();
       const r = await fetch(`${apiUrl}/aluno/${user.id}/resumo`);
-      const data = await r.json();
+      const { data } = await lerJsonResposta(r);
       if (data?.success && data.resumo) setResumo(data.resumo);
     } catch (err) {
       console.log('Falha ao carregar resumo do aluno:', err.message);
@@ -106,14 +108,15 @@ export default function HomeAluno({ user, onLogout }) {
       setSubtela('materiais');
       return;
     }
-    if (k === 'gabarito') {
-      Alert.alert('Acesso ao Gabarito', 'Em breve: veja as respostas das avaliações por aqui.');
+    if (k === 'gabarito' || k === 'notas') {
+      setSubtela('correcoes');
       return;
     }
-    if (k === 'notas') {
-      Alert.alert('Histórico de Notas', 'Em breve: consulte seu desempenho semestral.');
-    }
   };
+
+  if (subtela === 'correcoes') {
+    return <CorrecoesProvaAluno user={user} onBack={() => setSubtela('home')} />;
+  }
 
   if (subtela === 'materiais') {
     return <MateriaisAluno user={user} onBack={() => setSubtela('home')} />;
@@ -197,6 +200,21 @@ export default function HomeAluno({ user, onLogout }) {
           </View>
         ) : (
           <>
+            <View style={styles.statsRow}>
+              <View style={[styles.statCard, { borderLeftColor: '#00897B', flex: 1.05 }]}>
+                <MaterialCommunityIcons name="file-chart-check-outline" size={22} color="#00897B" />
+                <Text style={styles.statNumber}>{resumo?.total_correcoes_prova_publicadas ?? 0}</Text>
+                <Text style={styles.statLabel}>Provas corrigidas</Text>
+              </View>
+              <View style={[styles.statCard, { borderLeftColor: '#7B1FA2', flex: 1.05 }]}>
+                <MaterialCommunityIcons name="chart-timeline-variant" size={22} color="#7B1FA2" />
+                <Text style={styles.statNumber}>
+                  {resumo?.media_notas_correcoes != null ? Number(resumo.media_notas_correcoes).toFixed(1) : '—'}
+                </Text>
+                <Text style={styles.statLabel}>Média (correções)</Text>
+              </View>
+            </View>
+
             <View style={styles.statsRow}>
               <View style={[styles.statCard, { borderLeftColor: '#C62828' }]}>
                 <MaterialCommunityIcons name="clipboard-text-outline" size={22} color="#C62828" />
@@ -284,7 +302,7 @@ export default function HomeAluno({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.card} onPress={() => onAtalhoAluno('gabarito')}>
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('correcoes')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="file-check-outline" size={32} color={greenTheme.secondary} />
           </View>
@@ -295,7 +313,7 @@ export default function HomeAluno({ user, onLogout }) {
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.card} onPress={() => onAtalhoAluno('notas')}>
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('correcoes')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
             <MaterialCommunityIcons name="chart-box-outline" size={32} color={greenTheme.secondary} />
           </View>

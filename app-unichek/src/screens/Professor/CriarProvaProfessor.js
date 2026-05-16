@@ -22,6 +22,7 @@ import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
 import { uriImagemQuestao } from '../../utils/imagemQuestao';
+import { lerJsonResposta } from '../../utils/fetchJson';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
 
@@ -133,7 +134,13 @@ export default function CriarProvaProfessor({ user, onBack }) {
     return turmasProfessor.filter((t) => setIds.has(numId(t.id)));
   }, [materiaId, materias, turmasProfessor]);
 
-  const questaoCorrente = questoes[idxEditando];
+  useEffect(() => {
+    const maxIdx = Math.max(0, questoes.length - 1);
+    setIdxEditando((prev) => (questoes.length === 0 ? 0 : Math.min(prev, maxIdx)));
+  }, [questoes.length]);
+
+  const idxSeguro = Math.min(Math.max(0, idxEditando), Math.max(0, questoes.length - 1));
+  const questaoCorrente = questoes[idxSeguro] ?? criarQuestaoEmBranco();
 
   const provasNaLista = useMemo(() => {
     if (mostrarTodasProvasList) return provasExistentes;
@@ -255,9 +262,9 @@ export default function CriarProvaProfessor({ user, onBack }) {
         fetch(`${baseUrl}/professor/${pid}/turmas`),
         fetch(`${baseUrl}/professor/${pid}/provas`),
       ]);
-      const jMat = await resMat.json();
-      const jTur = await resTur.json();
-      const jProv = await resProvas.json();
+      const jMat = (await lerJsonResposta(resMat)).data || {};
+      const jTur = (await lerJsonResposta(resTur)).data || {};
+      const jProv = (await lerJsonResposta(resProvas)).data || {};
 
       const minhasMat = jMat.success
         ? jMat.lista.filter((m) =>

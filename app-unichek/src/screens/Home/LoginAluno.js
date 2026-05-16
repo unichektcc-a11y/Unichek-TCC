@@ -23,7 +23,7 @@ export default function LoginAluno({ onBack, onLoginSucesso, onEsqueciSenha, onS
       const data = await response.json();
 
       if (data.success) {
-        onLoginSucesso(data.user);
+        onLoginSucesso(data.user, { senhaDigitada: senha });
       } else {
         Alert.alert("Erro", data.message || "RA ou Senha incorretos.");
       }

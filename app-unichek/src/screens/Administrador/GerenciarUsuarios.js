@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
@@ -20,7 +20,28 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
   
   // Estado para controle de Edição
   const [editandoId, setEditandoId] = useState(null);
+  const [buscaListaUsuarios, setBuscaListaUsuarios] = useState('');
   const scrollRef = useRef(null);
+
+  const usuariosFiltrados = useMemo(() => {
+    const q = buscaListaUsuarios.trim().toLowerCase();
+    if (!q) return usuarios;
+    const qDigits = q.replace(/\D/g, '');
+    return usuarios.filter((u) => {
+      const nome = String(u.nome ?? '').toLowerCase();
+      const ra = String(u.ra ?? '').replace(/\s/g, '').toLowerCase();
+      const email = String(u.email ?? '').toLowerCase();
+      const tipoLabel = String(u.tipo ?? '').toLowerCase();
+      const turma = String(u.nome_turma ?? '').toLowerCase();
+      return (
+        nome.includes(q) ||
+        (qDigits.length > 0 && ra.includes(qDigits)) ||
+        email.includes(q) ||
+        tipoLabel.includes(q) ||
+        turma.includes(q)
+      );
+    });
+  }, [usuarios, buscaListaUsuarios]);
 
   const irAoTopo = () => {
     requestAnimationFrame(() => {
@@ -91,10 +112,6 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
     // 2. Validação de campos obrigatórios
     if (!nome || !ra) {
         return Alert.alert("Atenção", "Nome e RA são obrigatórios.");
-    }
-
-    if (!editandoId && !senha) {
-        return Alert.alert("Atenção", "Defina uma senha para o novo cadastro.");
     }
 
     setLoading(true);
@@ -183,7 +200,20 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
             keyboardType="email-address"
             autoCapitalize="none"
           />
-          <TextInput style={styles.input} placeholder={editandoId ? "Nova Senha (deixe vazio para manter)" : "Senha"} secureTextEntry value={senha} onChangeText={setSenha} />
+          {!editandoId && (
+            <Text style={styles.avisoSenhaPadrao}>
+              Novos usuários recebem a senha inicial 1234 e devem trocá-la no primeiro acesso (ou após reset pelo administrador).
+            </Text>
+          )}
+          {editandoId && (
+            <TextInput
+              style={styles.input}
+              placeholder="Nova Senha (deixe vazio para manter)"
+              secureTextEntry
+              value={senha}
+              onChangeText={setSenha}
+            />
+          )}
 
           <Text style={styles.label}>Tipo de Perfil:</Text>
           <View style={styles.pickerBox}>
@@ -228,9 +258,27 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
           )}
         </View>
 
+        <View style={styles.buscaListaBlock}>
+          <Text style={styles.label}>Buscar na lista ({usuariosFiltrados.length} de {usuarios.length})</Text>
+          <TextInput
+            style={styles.inputBuscaLista}
+            placeholder="Nome, RA, e-mail, tipo ou turma…"
+            value={buscaListaUsuarios}
+            onChangeText={setBuscaListaUsuarios}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </View>
+
         {loading ? <ActivityIndicator size="large" color="#B22222" /> : (
-          ['admin', 'professor', 'aluno'].map(tipoAtual => {
-            const listaFiltrada = usuarios.filter(u => u.tipo === tipoAtual);
+          <>
+          {usuarios.length > 0 &&
+          buscaListaUsuarios.trim() &&
+          usuariosFiltrados.length === 0 ? (
+            <Text style={styles.semResultadosBusca}>Nenhum usuário corresponde à pesquisa.</Text>
+          ) : null}
+          {['admin', 'professor', 'aluno'].map(tipoAtual => {
+            const listaFiltrada = usuariosFiltrados.filter(u => u.tipo === tipoAtual);
             if (listaFiltrada.length === 0) return null;
 
             return (
@@ -262,7 +310,8 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
                 ))}
               </View>
             );
-          })
+          })}
+          </>
         )}
         <View style={{height: 50}} />
       </ScrollView>
@@ -277,6 +326,13 @@ const styles = StyleSheet.create({
   content: { flex: 1, padding: 15 },
   card: { backgroundColor: '#FFF', padding: 20, borderRadius: 15, elevation: 3, marginBottom: 25 },
   cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 15 },
+  avisoSenhaPadrao: {
+    fontSize: 13,
+    color: '#555',
+    marginBottom: 14,
+    lineHeight: 19,
+    paddingHorizontal: 4,
+  },
   label: { fontSize: 14, color: '#666', marginBottom: 5, fontWeight: 'bold' },
   input: { backgroundColor: '#F9F9F9', padding: 15, borderRadius: 10, marginBottom: 15, borderWidth: 1, borderColor: '#EEE' },
   pickerBox: { backgroundColor: '#F9F9F9', borderRadius: 10, borderWidth: 1, borderColor: '#EEE', marginBottom: 15 },
@@ -292,5 +348,21 @@ const styles = StyleSheet.create({
   avatar: { width: 35, height: 35, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
   avatarTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 12 },
   nomeUser: { fontSize: 15, fontWeight: 'bold', color: '#333' },
-  raUser: { fontSize: 11, color: '#888' }
+  raUser: { fontSize: 11, color: '#888' },
+  buscaListaBlock: { marginBottom: 8 },
+  inputBuscaLista: {
+    backgroundColor: '#FFF',
+    padding: 14,
+    borderRadius: 10,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#B22222',
+  },
+  semResultadosBusca: {
+    textAlign: 'center',
+    color: '#888',
+    fontStyle: 'italic',
+    marginBottom: 16,
+    paddingHorizontal: 8,
+  },
 });
