@@ -15,10 +15,10 @@ import {
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { File, Paths } from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 
 const MAX_TEXT_PREVIEW = 120_000;
-const MAX_PDF_BASE64_CHARS = 1_800_000;
+const MAX_PDF_BASE64_CHARS = 2_400_000;
 
 /** Decodifica base64 → string UTF-8 sem `escape` (não existe no Hermes). */
 function utf8FromBase64(b64) {
@@ -35,6 +35,23 @@ function utf8FromBase64(b64) {
   } catch {
     return '';
   }
+}
+
+function htmlPdfEmbed(dataUri) {
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0"/>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #525659; }
+  embed { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<embed src="${dataUri}" type="application/pdf" />
+</body>
+</html>`;
 }
 
 /** @param {string} mime @param {string} [nomeArquivo] */
@@ -64,7 +81,7 @@ export function previewKindFromMime(mime, nomeArquivo = '') {
 
 /**
  * Pré-visualização de material (URL GET que devolve o binário).
- * Imagens e PDF (WebView); texto; Office só mensagem + baixar.
+ * PDF: baixa para cache, lê em base64 e exibe em WebView (embed HTML).
  */
 export default function MaterialPreviewModal({
   visible,
@@ -84,8 +101,8 @@ export default function MaterialPreviewModal({
   const [textBody, setTextBody] = useState('');
   const [textErr, setTextErr] = useState(null);
   const [mediaErr, setMediaErr] = useState(null);
-  const [pdfErr, setPdfErr] = useState(false);
-  const [localMediaUri, setLocalMediaUri] = useState(null);
+  const [pdfHtml, setPdfHtml] = useState(null);
+  const [imageUri, setImageUri] = useState(null);
   const [preparingMedia, setPreparingMedia] = useState(false);
 
   const kind = previewKindFromMime(mimeType, fileName);
@@ -95,8 +112,8 @@ export default function MaterialPreviewModal({
     setTextBody('');
     setTextErr(null);
     setMediaErr(null);
-    setPdfErr(false);
-    setLocalMediaUri(null);
+    setPdfHtml(null);
+    setImageUri(null);
     setPreparingMedia(false);
   }, []);
 
@@ -128,15 +145,14 @@ export default function MaterialPreviewModal({
     };
   }, [visible, fileUrl, kind, reset]);
 
-  /** PDF/imagem: baixa para cache e abre em file:// — WebView costuma falhar com http direto no Android. */
   useEffect(() => {
     if (!visible || !fileUrl) return undefined;
     if (kind !== 'pdf' && kind !== 'image') return undefined;
 
     let cancelled = false;
     setPreparingMedia(true);
-    setLocalMediaUri(null);
-    setPdfErr(false);
+    setPdfHtml(null);
+    setImageUri(null);
     setMediaErr(null);
 
     const extGuess =
@@ -144,7 +160,7 @@ export default function MaterialPreviewModal({
         ? 'pdf'
         : (() => {
             const e = (fileName || '').split('.').pop()?.toLowerCase();
-            if (e && ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(e)) return e === 'jpg' ? 'jpeg' : e;
+            if (e && ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(e)) return e === 'jpg' ? 'jpg' : e;
             const m = String(mimeType || '').toLowerCase();
             if (m.includes('png')) return 'png';
             if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
@@ -153,15 +169,43 @@ export default function MaterialPreviewModal({
 
     (async () => {
       try {
+        const cacheDir = FileSystem.cacheDirectory;
+        if (!cacheDir) throw new Error('Cache do dispositivo indisponível.');
+
         const safeName = `unichek-prev-${Date.now()}.${extGuess}`.replace(/[^a-z0-9._-]/gi, '_');
-        const dest = new File(Paths.cache, safeName);
-        const out = await File.downloadFileAsync(fileUrl, dest);
+        const localPath = `${cacheDir}${safeName}`;
+
+        const dl = await FileSystem.downloadAsync(fileUrl, localPath);
         if (cancelled) return;
-        setLocalMediaUri(out.uri);
+
+        const uri = dl?.uri || localPath;
+        if (!uri) throw new Error('Download sem caminho local.');
+
+        if (kind === 'image') {
+          setImageUri(uri);
+          return;
+        }
+
+        const info = await FileSystem.getInfoAsync(uri);
+        if (!info.exists) throw new Error('Arquivo não encontrado após download.');
+
+        const b64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        if (cancelled) return;
+
+        if (!b64 || b64.length < 8) {
+          throw new Error('PDF vazio ou ilegível.');
+        }
+        if (b64.length > MAX_PDF_BASE64_CHARS) {
+          throw new Error('PDF grande demais para prévia embutida. Use «Baixar / abrir fora do app».');
+        }
+
+        const dataUri = `data:application/pdf;base64,${b64}`;
+        setPdfHtml(htmlPdfEmbed(dataUri));
       } catch (e) {
         if (!cancelled) {
-          if (kind === 'pdf') setPdfErr(true);
-          else setMediaErr(e?.message || 'Não foi possível baixar para prévia.');
+          setMediaErr(e?.message || 'Não foi possível preparar a prévia.');
         }
       } finally {
         if (!cancelled) setPreparingMedia(false);
@@ -179,11 +223,11 @@ export default function MaterialPreviewModal({
 
   const renderBody = () => {
     if (kind === 'image') {
-      if (preparingMedia || !localMediaUri) {
+      if (preparingMedia || !imageUri) {
         return (
           <View style={[styles.mediaWrap, { height: bodyH, justifyContent: 'center' }]}>
             <ActivityIndicator color={accent} size="large" />
-            <Text style={[styles.hintSmall, { marginTop: 12 }]}>Carregando prévia…</Text>
+            <Text style={[styles.hintSmall, { marginTop: 12 }]}>Carregando imagem…</Text>
           </View>
         );
       }
@@ -193,7 +237,7 @@ export default function MaterialPreviewModal({
             <Text style={styles.hint}>{mediaErr}</Text>
           ) : (
             <Image
-              source={{ uri: localMediaUri }}
+              source={{ uri: imageUri }}
               style={styles.imageFull}
               resizeMode="contain"
               onError={() => setMediaErr('Não foi possível exibir a imagem.')}
@@ -203,47 +247,52 @@ export default function MaterialPreviewModal({
       );
     }
     if (kind === 'pdf') {
-      if (preparingMedia || !localMediaUri) {
+      if (preparingMedia || !pdfHtml) {
         return (
           <View style={[styles.mediaWrap, { height: bodyH, justifyContent: 'center' }]}>
-            <ActivityIndicator color={accent} size="large" />
-            <Text style={[styles.hintSmall, { marginTop: 12 }]}>Preparando PDF…</Text>
+            {mediaErr ? (
+              <View style={styles.fallbackCol}>
+                <MaterialCommunityIcons name="file-pdf-box" size={48} color={secondary} />
+                <Text style={styles.hint}>{mediaErr}</Text>
+                <Text style={styles.hintSmall}>Use «Baixar / abrir fora do app» para abrir no leitor de PDF.</Text>
+              </View>
+            ) : (
+              <>
+                <ActivityIndicator color={accent} size="large" />
+                <Text style={[styles.hintSmall, { marginTop: 12 }]}>Carregando PDF…</Text>
+              </>
+            )}
           </View>
         );
       }
       return (
         <View style={[styles.mediaWrap, { height: bodyH }]}>
-          {pdfErr ? (
-            <View style={styles.fallbackCol}>
-              <MaterialCommunityIcons name="file-pdf-box" size={48} color={secondary} />
-              <Text style={styles.hint}>Prévia do PDF indisponível neste aparelho.</Text>
-              <Text style={styles.hintSmall}>Use «Baixar» para abrir em outro app.</Text>
-            </View>
-          ) : (
-            <WebView
-              source={{ uri: localMediaUri }}
-              style={{ width: '100%', height: bodyH, backgroundColor: '#EEE' }}
-              onError={() => setPdfErr(true)}
-              onHttpError={() => setPdfErr(true)}
-              originWhitelist={['*']}
-              {...Platform.select({
-                android: {
-                  allowFileAccess: true,
-                  mixedContentMode: 'always',
-                  domStorageEnabled: true,
-                },
-                default: {
-                  domStorageEnabled: true,
-                },
-              })}
-              startInLoadingState
-              renderLoading={() => (
-                <View style={styles.webLoading}>
-                  <ActivityIndicator color={accent} size="large" />
-                </View>
-              )}
-            />
-          )}
+          <WebView
+            source={{ html: pdfHtml }}
+            style={{ width: '100%', height: bodyH, backgroundColor: '#525659' }}
+            originWhitelist={['*']}
+            onError={() => setMediaErr('O visualizador não conseguiu exibir este PDF.')}
+            onHttpError={() => setMediaErr('Erro ao renderizar o PDF.')}
+            allowFileAccess
+            allowUniversalAccessFromFileURLs
+            {...Platform.select({
+              android: {
+                mixedContentMode: 'always',
+                domStorageEnabled: true,
+                javaScriptEnabled: true,
+              },
+              default: {
+                domStorageEnabled: true,
+                javaScriptEnabled: true,
+              },
+            })}
+            startInLoadingState
+            renderLoading={() => (
+              <View style={styles.webLoading}>
+                <ActivityIndicator color={accent} size="large" />
+              </View>
+            )}
+          />
         </View>
       );
     }
@@ -349,7 +398,7 @@ export function MaterialLocalPreview({ base64, mime, nome, maxPdfChars = MAX_PDF
     return (
       <View style={styles.localBox}>
         <Text style={[styles.localTit, { color: primary }]}>Prévia</Text>
-        <WebView source={{ uri }} style={styles.localWeb} scrollEnabled />
+        <WebView source={{ html: htmlPdfEmbed(uri) }} style={styles.localWeb} scrollEnabled originWhitelist={['*']} />
       </View>
     );
   }
@@ -394,8 +443,7 @@ const styles = StyleSheet.create({
   subNome: { fontSize: 12, color: '#666', paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4 },
   mediaWrap: { marginHorizontal: 12, marginTop: 8, backgroundColor: '#FFF', borderRadius: 12, overflow: 'hidden' },
   imageFull: { width: '100%', height: '100%' },
-  webview: { flex: 1, backgroundColor: '#EEE' },
-  webLoading: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F5F5F5' },
+  webLoading: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: '#525659' },
   textScroll: { marginHorizontal: 12, marginTop: 8, backgroundColor: '#FFF', borderRadius: 12, padding: 12 },
   monoText: {
     ...Platform.select({
@@ -407,8 +455,8 @@ const styles = StyleSheet.create({
     color: '#222',
     lineHeight: 20,
   },
-  hint: { fontSize: 14, color: '#555', textAlign: 'center', lineHeight: 21 },
-  hintSmall: { fontSize: 12, color: '#888', textAlign: 'center', marginTop: 8 },
+  hint: { fontSize: 14, color: '#555', textAlign: 'center', lineHeight: 21, paddingHorizontal: 12 },
+  hintSmall: { fontSize: 12, color: '#888', textAlign: 'center', marginTop: 8, paddingHorizontal: 12 },
   officeTit: { fontSize: 17, fontWeight: '700', color: '#333', textAlign: 'center', marginTop: 12 },
   fallbackCol: { alignItems: 'center', justifyContent: 'center', padding: 16, flex: 1 },
   btnBaixar: {
@@ -431,6 +479,6 @@ const styles = StyleSheet.create({
   },
   localTit: { fontSize: 12, fontWeight: '800', marginBottom: 8, textTransform: 'uppercase' },
   localImage: { width: '100%', height: 200, backgroundColor: '#F5F5F5', borderRadius: 8 },
-  localWeb: { width: '100%', height: 240, backgroundColor: '#EEE', borderRadius: 8 },
+  localWeb: { width: '100%', height: 240, backgroundColor: '#525659', borderRadius: 8 },
   localTextScroll: { maxHeight: 160, backgroundColor: '#F9F9F9', borderRadius: 8, padding: 8 },
 });

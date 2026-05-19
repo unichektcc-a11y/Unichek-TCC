@@ -8,7 +8,12 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+
+const vermelho = '#B22222';
+const azul = '#1A4371';
+const amarelo = '#F9A825';
 
 export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
   const [acessos, setAcessos] = useState([]);
@@ -27,8 +32,9 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
       const data = await response.json();
 
       if (data.success) {
-        setAcessos(data.novosAcessos);
-        setSenhas(data.resetsSenha);
+        const pend = data.pendencias || {};
+        setAcessos(pend.acesso ?? data.novosAcessos ?? []);
+        setSenhas(pend.senha ?? data.resetsSenha ?? []);
       } else {
         Alert.alert('Erro', 'O servidor não retornou dados válidos.');
       }
@@ -41,13 +47,15 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
   };
 
   const handleAprovarAcesso = (item) => {
+    const payload = {
+      id: item.id ?? item.Id,
+      nome: item.nome || item.Nome,
+      ra: item.ra || item.RA,
+      email: item.email || item.Email,
+      tipo: item.tipo || item.Tipo_Perfil,
+    };
     if (onAprovarComDados) {
-      onAprovarComDados({
-        nome: item.nome || item.Nome,
-        ra: item.ra || item.RA,
-        email: item.email || item.Email,
-        tipo: item.tipo || item.Tipo_Perfil,
-      });
+      onAprovarComDados(payload);
     } else {
       Alert.alert('Erro', 'Navegação não encontrada no App.js');
     }
@@ -92,7 +100,15 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
 
   const renderItemAcesso = ({ item }) => (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>{item.nome || item.Nome}</Text>
+      <View style={styles.cardTop}>
+        <View style={[styles.cardIcon, { backgroundColor: '#FFF8E1' }]}>
+          <MaterialCommunityIcons name="account-plus-outline" size={24} color={amarelo} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>{item.nome || item.Nome}</Text>
+          <Text style={styles.cardCaption}>Novo cadastro aguardando vínculo administrativo</Text>
+        </View>
+      </View>
 
       <View style={styles.infoRow}>
         <Text style={styles.cardText}>
@@ -113,14 +129,23 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
       </View>
 
       <TouchableOpacity style={styles.btnAprovar} onPress={() => handleAprovarAcesso(item)}>
-        <Text style={styles.btnAprovarTxt}>Aprovar e Ir para Cadastro</Text>
+        <MaterialCommunityIcons name="arrow-right-circle" size={19} color="#FFF" />
+        <Text style={styles.btnAprovarTxt}>Completar cadastro (turma / vínculos)</Text>
       </TouchableOpacity>
     </View>
   );
 
   const renderItemSenha = ({ item }) => (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>{item.nome || item.Nome}</Text>
+      <View style={styles.cardTop}>
+        <View style={[styles.cardIcon, { backgroundColor: '#FBE9E7' }]}>
+          <MaterialCommunityIcons name="lock-reset" size={24} color="#FF5722" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>{item.nome || item.Nome}</Text>
+          <Text style={styles.cardCaption}>Usuário confirmou e-mail e aguarda redefinição</Text>
+        </View>
+      </View>
       <Text style={styles.cardText}>
         <Text style={styles.bold}>RA:</Text> {item.ra_usuario || item.RA_Usuario}
       </Text>
@@ -130,6 +155,7 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
       </Text>
 
       <TouchableOpacity style={styles.btnAtencao} onPress={() => handleRedefinirSenha(item)}>
+        <MaterialCommunityIcons name="lock-reset" size={19} color="#FFF" />
         <Text style={styles.btnAprovarTxt}>Redefinir para senha padrão (1234)</Text>
       </TouchableOpacity>
     </View>
@@ -142,13 +168,34 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
     ...senhas.map((s, i) => ({ ...s, type: 'senha', key: `s-${s.id ?? i}` })),
   ];
 
+  const totalPendencias = acessos.length + senhas.length;
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={styles.backButton}>
-          <Text style={styles.txtVoltar}>{'< Voltar'}</Text>
+          <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
-        <Text style={styles.titulo}>Painel Admin</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.titulo}>Solicitações</Text>
+          <Text style={styles.subTitulo}>Aprovação de acesso e recuperação de senha</Text>
+        </View>
+        <TouchableOpacity onPress={carregarPendencias} style={styles.refreshBtn}>
+          <MaterialCommunityIcons name="refresh" size={22} color="#FFF" />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.resumoRow}>
+        <View style={[styles.resumoCard, { borderLeftColor: amarelo }]}>
+          <MaterialCommunityIcons name="account-plus-outline" size={22} color={amarelo} />
+          <Text style={styles.resumoNum}>{acessos.length}</Text>
+          <Text style={styles.resumoLab}>Acessos</Text>
+        </View>
+        <View style={[styles.resumoCard, { borderLeftColor: '#FF5722' }]}>
+          <MaterialCommunityIcons name="lock-reset" size={22} color="#FF5722" />
+          <Text style={styles.resumoNum}>{senhas.length}</Text>
+          <Text style={styles.resumoLab}>Senhas</Text>
+        </View>
       </View>
 
       {loading ? (
@@ -156,8 +203,12 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
           <ActivityIndicator size="large" color="#ffd000" />
           <Text style={styles.loadingText}>Buscando pendências...</Text>
         </View>
-      ) : acessos.length === 0 && senhas.length === 0 ? (
-        <Text style={styles.emptyText}>Nenhuma solicitação pendente no momento.</Text>
+      ) : totalPendencias === 0 ? (
+        <View style={styles.emptyBox}>
+          <MaterialCommunityIcons name="check-decagram-outline" size={38} color="#2E7D32" />
+          <Text style={styles.emptyText}>Nenhuma solicitação pendente no momento.</Text>
+          <Text style={styles.emptySub}>Quando alguém solicitar acesso ou recuperação, aparecerá aqui.</Text>
+        </View>
       ) : (
         <FlatList
           data={listData}
@@ -182,41 +233,61 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F5F5', paddingHorizontal: 20, paddingTop: 50 },
-  header: { flexDirection: 'row', alignItems: 'center', marginBottom: 25 },
-  backButton: { paddingRight: 15 },
-  txtVoltar: { fontSize: 16, color: '#a52514', fontWeight: 'bold' },
-  titulo: { fontSize: 24, fontWeight: 'bold', color: '#333' },
+  container: { flex: 1, backgroundColor: '#F5F5F5' },
+  header: {
+    backgroundColor: vermelho,
+    paddingTop: 50,
+    paddingBottom: 18,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  backButton: { paddingRight: 14 },
+  refreshBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.16)' },
+  titulo: { fontSize: 23, fontWeight: 'bold', color: '#FFF' },
+  subTitulo: { color: '#FFE8E8', marginTop: 2, fontSize: 12 },
+  resumoRow: { flexDirection: 'row', gap: 12, padding: 16 },
+  resumoCard: { flex: 1, backgroundColor: '#FFF', borderRadius: 15, padding: 14, borderLeftWidth: 4, elevation: 2 },
+  resumoNum: { fontSize: 24, fontWeight: 'bold', color: '#263238', marginTop: 6 },
+  resumoLab: { fontSize: 12, color: '#78909C', fontWeight: '700' },
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#ffd000',
+    color: vermelho,
     marginTop: 20,
     marginBottom: 15,
     borderBottomWidth: 2,
-    borderBottomColor: '#ffd000',
+    borderBottomColor: '#F2C5C5',
     paddingBottom: 5,
+    marginHorizontal: 16,
   },
   card: {
     backgroundColor: '#FFF',
     padding: 20,
     borderRadius: 15,
     marginBottom: 15,
+    marginHorizontal: 16,
     elevation: 3,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
   },
+  cardTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  cardIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 10 },
+  cardCaption: { color: '#78909C', fontSize: 12, marginTop: -6 },
   infoRow: { flexDirection: 'row', marginBottom: 5 },
   cardText: { fontSize: 15, color: '#555' },
   bold: { fontWeight: 'bold', color: '#333' },
   btnAprovar: {
-    backgroundColor: '#ffd000',
+    backgroundColor: azul,
     padding: 15,
     borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
     marginTop: 15,
   },
   btnAtencao: {
@@ -224,10 +295,15 @@ const styles = StyleSheet.create({
     padding: 15,
     borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
     marginTop: 15,
   },
   btnAprovarTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 15 },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   loadingText: { marginTop: 10, color: '#666' },
-  emptyText: { textAlign: 'center', color: '#78909C', marginTop: 30, fontSize: 16 },
+  emptyBox: { margin: 16, backgroundColor: '#FFF', borderRadius: 16, padding: 24, alignItems: 'center', elevation: 2 },
+  emptyText: { textAlign: 'center', color: '#263238', marginTop: 12, fontSize: 16, fontWeight: 'bold' },
+  emptySub: { textAlign: 'center', color: '#78909C', marginTop: 6, fontSize: 13 },
 });

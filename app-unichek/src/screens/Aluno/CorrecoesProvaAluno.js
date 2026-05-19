@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -15,8 +15,174 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { getApiUrl } from '../../config/api';
 import { GabaritoOficialVersusLeitura, leiturasFromOmrQuestoes } from '../../components/OmrGabaritoPreview';
+import { textoCorrecaoPor } from '../../utils/rotuloAutor';
 
 const GREEN = { primary: '#2E7D32', secondary: '#4CAF50', pale: '#F1F8E9' };
+
+function fmtNota(v) {
+  return v === null || v === undefined ? '—' : String(Number(v).toFixed(2)).replace('.', ',');
+}
+
+function corNota(nota) {
+  if (nota == null || Number.isNaN(Number(nota))) return '#9E9E9E';
+  const n = Number(nota);
+  if (n >= 7) return '#2E7D32';
+  if (n >= 5) return '#EF6C00';
+  return '#C62828';
+}
+
+function mediaDasCorrecoes(lista) {
+  const comNota = (lista || []).filter((r) => r.nota_zero_dez != null && !Number.isNaN(Number(r.nota_zero_dez)));
+  if (!comNota.length) return null;
+  const soma = comNota.reduce((acc, r) => acc + Number(r.nota_zero_dez), 0);
+  return Math.round((soma / comNota.length) * 100) / 100;
+}
+
+function rotuloFaixaNota(n) {
+  if (n == null || Number.isNaN(Number(n))) return '—';
+  const v = Number(n);
+  if (v >= 9) return 'Excelente';
+  if (v >= 7) return 'Bom';
+  if (v >= 5) return 'Regular';
+  return 'Atenção';
+}
+
+function gerarInsight(stats) {
+  const { media, tendencia, seqAprov, taxaAcertos, qtd } = stats;
+  if (tendencia === 'subindo') {
+    return 'Suas provas mais recentes estão melhores que as anteriores. Continue usando o gabarito para revisar o que errou.';
+  }
+  if (tendencia === 'caindo') {
+    return 'Houve queda nas últimas notas. Vale abrir os gabaritos e anotar os padrões de erro antes da próxima prova.';
+  }
+  if (media >= 8.5) {
+    return `Média ${fmtNota(media)} — ritmo de destaque. Você domina a maior parte do conteúdo avaliado até aqui.`;
+  }
+  if (media >= 7) {
+    return 'Desempenho sólido. Pequenos ajustes por matéria podem elevar sua média ainda mais.';
+  }
+  if (seqAprov >= 2) {
+    return `${seqAprov} provas seguidas com nota ≥ 5. Mantenha o foco para alongar essa sequência.`;
+  }
+  if (taxaAcertos != null && taxaAcertos >= 75) {
+    return `${taxaAcertos}% de acertos no total — você acerta a maior parte das questões; refine os detalhes.`;
+  }
+  if (qtd === 1) {
+    return 'Primeira correção no histórico. Cada nova prova vai montando o retrato do seu semestre.';
+  }
+  return 'Cada nota publicada é um retrato do que revisar. Use os gabaritos como roteiro de estudo.';
+}
+
+function calcularStatsHistorico(lista) {
+  const comNota = (lista || []).filter((r) => r.nota_zero_dez != null && !Number.isNaN(Number(r.nota_zero_dez)));
+  if (!comNota.length) return null;
+
+  const notas = comNota.map((r) => Number(r.nota_zero_dez));
+  const media = mediaDasCorrecoes(lista);
+  const melhor = Math.max(...notas);
+  const pior = Math.min(...notas);
+  const melhorRow = comNota.find((r) => Number(r.nota_zero_dez) === melhor);
+  const piorRow = comNota.find((r) => Number(r.nota_zero_dez) === pior);
+
+  let totalAc = 0;
+  let totalQ = 0;
+  comNota.forEach((r) => {
+    totalAc += r.acertos_total ?? 0;
+    totalQ += r.total_questoes ?? 0;
+  });
+  const taxaAcertos = totalQ > 0 ? Math.round((totalAc / totalQ) * 100) : null;
+
+  const faixas = { otimo: 0, bom: 0, regular: 0, baixo: 0 };
+  notas.forEach((n) => {
+    if (n >= 9) faixas.otimo += 1;
+    else if (n >= 7) faixas.bom += 1;
+    else if (n >= 5) faixas.regular += 1;
+    else faixas.baixo += 1;
+  });
+
+  const porMateria = {};
+  comNota.forEach((r) => {
+    const m = r.nome_materia || 'Outras';
+    if (!porMateria[m]) porMateria[m] = { soma: 0, n: 0 };
+    porMateria[m].soma += Number(r.nota_zero_dez);
+    porMateria[m].n += 1;
+  });
+  const materias = Object.entries(porMateria)
+    .map(([nome, v]) => ({ nome, media: Math.round((v.soma / v.n) * 100) / 100, qtd: v.n }))
+    .sort((a, b) => b.media - a.media);
+
+  let tendencia = 'estavel';
+  let tendenciaLabel = 'Estável';
+  let tendenciaIcon = 'minus';
+  let tendenciaCor = '#757575';
+  if (comNota.length >= 3) {
+    const recent = notas.slice(0, 2);
+    const antigas = notas.slice(2, 4);
+    if (antigas.length) {
+      const mRec = recent.reduce((a, b) => a + b, 0) / recent.length;
+      const mAnt = antigas.reduce((a, b) => a + b, 0) / antigas.length;
+      const diff = mRec - mAnt;
+      if (diff > 0.35) {
+        tendencia = 'subindo';
+        tendenciaLabel = 'Em alta';
+        tendenciaIcon = 'trending-up';
+        tendenciaCor = '#2E7D32';
+      } else if (diff < -0.35) {
+        tendencia = 'caindo';
+        tendenciaLabel = 'Em queda';
+        tendenciaIcon = 'trending-down';
+        tendenciaCor = '#C62828';
+      }
+    }
+  }
+
+  let seqAprov = 0;
+  for (const n of notas) {
+    if (n >= 5) seqAprov += 1;
+    else break;
+  }
+
+  const ultimasSpark = notas.slice(0, Math.min(6, notas.length)).reverse();
+
+  const conquistas = [];
+  conquistas.push({ icon: 'flag-checkered', tit: 'No radar', sub: `${comNota.length} prova(s)`, cor: '#5C6BC0' });
+  if (melhor >= 9.5) conquistas.push({ icon: 'trophy', tit: 'Nota 10', sub: 'Parabéns!', cor: '#F9A825' });
+  else if (melhor >= 9) conquistas.push({ icon: 'star-circle', tit: 'Quase 10', sub: fmtNota(melhor), cor: '#FF8F00' });
+  if (seqAprov >= 2) conquistas.push({ icon: 'fire', tit: 'Sequência', sub: `${seqAprov} ≥ 5,0`, cor: '#E65100' });
+  if (taxaAcertos != null && taxaAcertos >= 80) {
+    conquistas.push({ icon: 'bullseye-arrow', tit: 'Atirador', sub: `${taxaAcertos}% acertos`, cor: '#00897B' });
+  }
+  if (materias.length >= 2) conquistas.push({ icon: 'bookshelf', tit: 'Polímata', sub: `${materias.length} matérias`, cor: '#6A1B9A' });
+  if (media != null && media >= 7) conquistas.push({ icon: 'thumb-up', tit: 'Média 7+', sub: fmtNota(media), cor: '#2E7D32' });
+  if (faixas.otimo >= 2) conquistas.push({ icon: 'diamond-stone', tit: 'Brilho', sub: `${faixas.otimo} notas 9+`, cor: '#1565C0' });
+
+  const aprovadas = notas.filter((n) => n >= 5).length;
+  const pctAprovacao = Math.round((aprovadas / notas.length) * 100);
+
+  return {
+    media,
+    melhor,
+    pior,
+    melhorRow,
+    piorRow,
+    taxaAcertos,
+    totalAc,
+    totalQ,
+    faixas,
+    materias,
+    tendencia,
+    tendenciaLabel,
+    tendenciaIcon,
+    tendenciaCor,
+    seqAprov,
+    conquistas,
+    insight: gerarInsight({ media, tendencia, seqAprov, taxaAcertos, qtd: comNota.length }),
+    ultimasSpark,
+    pctAprovacao,
+    aprovadas,
+    qtd: comNota.length,
+  };
+}
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -135,6 +301,7 @@ function montarHtmlRevisaoPdf(cab, questoes) {
   const notaStr =
     cab?.nota_zero_dez != null ? escapeHtml(String(cab.nota_zero_dez).replace('.', ',')) : '—';
   const atualizado = escapeHtml(cab?.atualizado_em || '—');
+  const professorPdf = escapeHtml(textoCorrecaoPor(cab?.nome_professor) || 'Professor responsável');
 
   const totalQ = Array.isArray(questoes) ? questoes.length : 0;
   const questoesOrdenadas = [...(questoes || [])].sort((a, b) => Number(a.ordem) - Number(b.ordem));
@@ -634,6 +801,12 @@ function montarHtmlRevisaoPdf(cab, questoes) {
     </tr>
     <tr class="summary-row">
       <td colspan="3" class="summary-cell">
+        <div class="summary-k">Publicado por</div>
+        <div class="summary-v" style="font-weight:600;color:#37474f;">${professorPdf}</div>
+      </td>
+    </tr>
+    <tr class="summary-row">
+      <td colspan="3" class="summary-cell">
         <div class="summary-k">Atualização</div>
         <div class="summary-v" style="font-weight:600;color:#37474f;">${atualizado} · ${totalQ} ${totalQ === 1 ? 'questão listada' : 'questões listadas'}</div>
       </td>
@@ -664,11 +837,13 @@ function montarHtmlRevisaoPdf(cab, questoes) {
 </html>`;
 }
 
-export default function CorrecoesProvaAluno({ user, onBack }) {
+export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas' }) {
   const [loading, setLoading] = useState(true);
   const [lista, setLista] = useState([]);
+  const [aba, setAba] = useState(initialAba === 'gabarito' ? 'gabarito' : 'notas');
   const [abertoId, setAbertoId] = useState(null);
   const [pdfBusyId, setPdfBusyId] = useState(null);
+  const [ordemNotas, setOrdemNotas] = useState('recente');
 
   const carregar = useCallback(async () => {
     if (!user?.id) {
@@ -759,7 +934,390 @@ export default function CorrecoesProvaAluno({ user, onBack }) {
     carregar();
   }, [carregar]);
 
-  const fmtNota = (v) => (v === null || v === undefined ? '—' : String(Number(v).toFixed(2)).replace('.', ','));
+  const stats = useMemo(() => calcularStatsHistorico(lista), [lista]);
+
+  const listaOrdenada = useMemo(() => {
+    const copy = [...lista];
+    if (ordemNotas === 'maior') {
+      return copy.sort((a, b) => (Number(b.nota_zero_dez) || 0) - (Number(a.nota_zero_dez) || 0));
+    }
+    if (ordemNotas === 'menor') {
+      return copy.sort((a, b) => (Number(a.nota_zero_dez) || 0) - (Number(b.nota_zero_dez) || 0));
+    }
+    return copy;
+  }, [lista, ordemNotas]);
+
+  const abrirGabarito = (idCorrecao) => {
+    setAba('gabarito');
+    setAbertoId(idCorrecao);
+  };
+
+  const renderLinhaProfessor = (row) => {
+    const txt = textoCorrecaoPor(row?.nome_professor);
+    return (
+      <View style={styles.autorLinha}>
+        <MaterialCommunityIcons name="account-tie-outline" size={14} color="#558B2F" />
+        <Text style={styles.autorTxt} numberOfLines={2}>
+          {txt}
+          {row?.atualizado_em ? ` · ${row.atualizado_em}` : ''}
+        </Text>
+      </View>
+    );
+  };
+
+  const renderResumoHero = () => {
+    if (!stats) return null;
+    const corMedia = corNota(stats.media);
+    return (
+      <View style={styles.hero}>
+        <View style={styles.heroLeft}>
+          <Text style={styles.heroLabel}>Média geral</Text>
+          <Text style={[styles.heroMedia, { color: corMedia }]}>
+            {stats.media != null ? fmtNota(stats.media) : '—'}
+          </Text>
+          <Text style={styles.heroSub}>
+            {stats.qtd} {stats.qtd === 1 ? 'prova' : 'provas'} · {stats.pctAprovacao}% com nota ≥ 5
+          </Text>
+          <View style={styles.heroMiniRow}>
+            <View style={styles.heroMini}>
+              <MaterialCommunityIcons name="arrow-up-bold" size={14} color="#2E7D32" />
+              <Text style={styles.heroMiniVal}>{fmtNota(stats.melhor)}</Text>
+              <Text style={styles.heroMiniLab}>melhor</Text>
+            </View>
+            <View style={styles.heroMiniDiv} />
+            <View style={styles.heroMini}>
+              <MaterialCommunityIcons name="arrow-down-bold" size={14} color="#C62828" />
+              <Text style={styles.heroMiniVal}>{fmtNota(stats.pior)}</Text>
+              <Text style={styles.heroMiniLab}>menor</Text>
+            </View>
+            {stats.taxaAcertos != null ? (
+              <>
+                <View style={styles.heroMiniDiv} />
+                <View style={styles.heroMini}>
+                  <MaterialCommunityIcons name="check-all" size={14} color="#1565C0" />
+                  <Text style={styles.heroMiniVal}>{stats.taxaAcertos}%</Text>
+                  <Text style={styles.heroMiniLab}>acertos</Text>
+                </View>
+              </>
+            ) : null}
+          </View>
+        </View>
+        <View style={[styles.heroIconWrap, { backgroundColor: `${corMedia}18` }]}>
+          <MaterialCommunityIcons name="chart-arc" size={40} color={corMedia} />
+        </View>
+      </View>
+    );
+  };
+
+  const renderInsight = () => {
+    if (!stats?.insight) return null;
+    return (
+      <View style={styles.insightBox}>
+        <MaterialCommunityIcons name="lightbulb-on-outline" size={22} color="#F9A825" />
+        <Text style={styles.insightTxt}>{stats.insight}</Text>
+      </View>
+    );
+  };
+
+  const renderTendenciaSpark = () => {
+    if (!stats?.ultimasSpark?.length) return null;
+    const maxN = Math.max(...stats.ultimasSpark, 10);
+    return (
+      <View style={styles.painel}>
+        <View style={styles.painelHead}>
+          <MaterialCommunityIcons name={stats.tendenciaIcon} size={20} color={stats.tendenciaCor} />
+          <Text style={styles.painelTit}>Evolução recente</Text>
+          <View style={[styles.tagTend, { backgroundColor: `${stats.tendenciaCor}18` }]}>
+            <Text style={[styles.tagTendTxt, { color: stats.tendenciaCor }]}>{stats.tendenciaLabel}</Text>
+          </View>
+        </View>
+        <Text style={styles.painelSub}>Últimas {stats.ultimasSpark.length} provas (mais antiga → mais recente)</Text>
+        <View style={styles.sparkRow}>
+          {stats.ultimasSpark.map((n, i) => {
+            const h = Math.max(8, Math.round((n / maxN) * 56));
+            const cor = corNota(n);
+            const isLast = i === stats.ultimasSpark.length - 1;
+            return (
+              <View key={`sp-${i}`} style={styles.sparkCol}>
+                <View style={[styles.sparkBar, { height: h, backgroundColor: cor, opacity: isLast ? 1 : 0.65 }]} />
+                <Text style={[styles.sparkNota, { color: cor }]}>{fmtNota(n)}</Text>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    );
+  };
+
+  const renderDistribuicao = () => {
+    if (!stats) return null;
+    const total = stats.qtd || 1;
+    const blocos = [
+      { key: 'otimo', label: '9–10', cor: '#2E7D32', n: stats.faixas.otimo },
+      { key: 'bom', label: '7–8,9', cor: '#558B2F', n: stats.faixas.bom },
+      { key: 'regular', label: '5–6,9', cor: '#EF6C00', n: stats.faixas.regular },
+      { key: 'baixo', label: '< 5', cor: '#C62828', n: stats.faixas.baixo },
+    ];
+    return (
+      <View style={styles.painel}>
+        <Text style={styles.painelTit}>Distribuição das notas</Text>
+        <Text style={styles.painelSub}>Quantas provas caem em cada faixa</Text>
+        {blocos.map((b) => {
+          const pct = Math.round((b.n / total) * 100);
+          return (
+            <View key={b.key} style={styles.faixaRow}>
+              <Text style={styles.faixaLab}>{b.label}</Text>
+              <View style={styles.faixaTrack}>
+                <View style={[styles.faixaFill, { width: `${pct}%`, backgroundColor: b.cor }]} />
+              </View>
+              <Text style={styles.faixaCnt}>{b.n}</Text>
+            </View>
+          );
+        })}
+      </View>
+    );
+  };
+
+  const renderMaterias = () => {
+    if (!stats?.materias?.length) return null;
+    return (
+      <View style={styles.painel}>
+        <Text style={styles.painelTit}>Por matéria</Text>
+        <Text style={styles.painelSub}>Média em cada disciplina corrigida</Text>
+        {stats.materias.map((m) => {
+          const cor = corNota(m.media);
+          const pctBar = Math.min(100, Math.round((m.media / 10) * 100));
+          return (
+            <View key={m.nome} style={styles.matRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.matNome} numberOfLines={1}>{m.nome}</Text>
+                <Text style={styles.matQtd}>{m.qtd} {m.qtd === 1 ? 'prova' : 'provas'}</Text>
+              </View>
+              <View style={styles.matDir}>
+                <Text style={[styles.matMedia, { color: cor }]}>{fmtNota(m.media)}</Text>
+                <View style={styles.matBarTrack}>
+                  <View style={[styles.matBarFill, { width: `${pctBar}%`, backgroundColor: cor }]} />
+                </View>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+    );
+  };
+
+  const renderConquistas = () => {
+    if (!stats?.conquistas?.length) return null;
+    return (
+      <View style={styles.painelFlush}>
+        <Text style={[styles.painelTit, { marginHorizontal: 16, marginBottom: 10 }]}>Conquistas do período</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.conqRow}>
+          {stats.conquistas.map((c, i) => (
+            <View key={`${c.tit}-${i}`} style={[styles.conqCard, { borderColor: `${c.cor}44` }]}>
+              <View style={[styles.conqIcon, { backgroundColor: `${c.cor}18` }]}>
+                <MaterialCommunityIcons name={c.icon} size={26} color={c.cor} />
+              </View>
+              <Text style={styles.conqTit}>{c.tit}</Text>
+              <Text style={styles.conqSub}>{c.sub}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  const renderDestaqueMelhor = () => {
+    if (!stats?.melhorRow) return null;
+    const r = stats.melhorRow;
+    const cor = corNota(stats.melhor);
+    return (
+      <View style={[styles.destaqueCard, { borderLeftColor: cor }]}>
+        <View style={[styles.destaqueBadge, { backgroundColor: `${cor}18` }]}>
+          <MaterialCommunityIcons name="medal-outline" size={28} color={cor} />
+        </View>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={styles.destaqueLab}>Melhor desempenho</Text>
+          <Text style={styles.destaqueTit} numberOfLines={2}>{r.titulo_prova || 'Prova'}</Text>
+          <Text style={styles.destaqueMeta}>{r.nome_materia} · nota {fmtNota(stats.melhor)}</Text>
+          {r.nome_professor ? (
+            <Text style={styles.destaqueProf}>{textoCorrecaoPor(r.nome_professor)}</Text>
+          ) : null}
+        </View>
+      </View>
+    );
+  };
+
+  const renderFiltrosLista = () => (
+    <View style={styles.filtroRow}>
+      <Text style={styles.filtroLab}>Ordenar:</Text>
+      {[
+        { k: 'recente', label: 'Recentes' },
+        { k: 'maior', label: 'Maior nota' },
+        { k: 'menor', label: 'Menor nota' },
+      ].map((f) => {
+        const ativo = ordemNotas === f.k;
+        return (
+          <TouchableOpacity
+            key={f.k}
+            style={[styles.filtroChip, ativo && styles.filtroChipAtivo]}
+            onPress={() => setOrdemNotas(f.k)}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.filtroChipTxt, ativo && styles.filtroChipTxtAtivo]}>{f.label}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+
+  const renderListaNotas = () => (
+    <>
+      <Text style={styles.listaSecTit}>Todas as provas</Text>
+      {listaOrdenada.map((row, idx) => {
+        const card = renderCardNotas(row);
+        if (!card) return null;
+        const isRecent = ordemNotas === 'recente' && idx === 0;
+        return (
+          <View key={String(row.id_correcao)}>
+            {isRecent ? (
+              <View style={styles.novoTag}>
+                <Text style={styles.novoTagTxt}>Mais recente</Text>
+              </View>
+            ) : null}
+            {card}
+          </View>
+        );
+      })}
+    </>
+  );
+
+  const renderCardNotas = (row) => {
+    const nota = row.nota_zero_dez;
+    const cor = corNota(nota);
+    const total = row.total_questoes ?? 0;
+    const acertos = row.acertos_total ?? 0;
+    const pct = total > 0 ? Math.min(100, Math.round((acertos / total) * 100)) : 0;
+
+    return (
+      <View key={String(row.id_correcao)} style={styles.notaHistCard}>
+        <View style={[styles.notaBadge, { borderColor: cor, backgroundColor: `${cor}14` }]}>
+          <Text style={[styles.notaBadgeNum, { color: cor }]}>{fmtNota(nota)}</Text>
+          <Text style={styles.notaBadgeEsc}>0–10</Text>
+        </View>
+        <View style={styles.notaHistBody}>
+          <Text style={styles.notaHistTit} numberOfLines={2}>
+            {row.titulo_prova || 'Prova'}
+          </Text>
+          <View style={styles.notaChipRow}>
+            <View style={[styles.notaChip, { backgroundColor: `${cor}18` }]}>
+              <Text style={[styles.notaChipTxt, { color: cor }]}>{rotuloFaixaNota(nota)}</Text>
+            </View>
+            {row.nome_materia ? (
+              <View style={styles.notaChipMat}>
+                <Text style={styles.notaChipMatTxt} numberOfLines={1}>{row.nome_materia}</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.notaHistMeta} numberOfLines={1}>
+            {row.nome_turma || ''}
+            {row.turno_turma ? ` · ${row.turno_turma}` : ''}
+          </Text>
+          {total > 0 ? (
+            <View style={styles.acertosBlock}>
+              <View style={styles.acertosLinha}>
+                <Text style={styles.acertosTxt}>
+                  {acertos}/{total} acertos
+                </Text>
+                <Text style={[styles.acertosPct, { color: cor }]}>{pct}%</Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: cor }]} />
+              </View>
+            </View>
+          ) : null}
+          {row.nota_confiavel_zero_dez != null ? (
+            <Text style={styles.notaConfLinha}>
+              Nota confiável: {fmtNota(row.nota_confiavel_zero_dez)}
+            </Text>
+          ) : null}
+          {renderLinhaProfessor(row)}
+          <TouchableOpacity
+            style={styles.btnVerGabarito}
+            onPress={() => abrirGabarito(row.id_correcao)}
+            activeOpacity={0.85}
+          >
+            <MaterialCommunityIcons name="file-check-outline" size={18} color={GREEN.primary} />
+            <Text style={styles.btnVerGabaritoTxt}>Ver gabarito</Text>
+            <MaterialCommunityIcons name="chevron-right" size={18} color={GREEN.secondary} />
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
+  const renderCardGabarito = (row) => {
+    const sel = row.id_correcao === abertoId;
+    const qs = Array.isArray(row.questoes) ? row.questoes : [];
+    const oficial = qs.map((q) => String(q?.gabarito || '?').trim().toUpperCase().charAt(0));
+    const { leituras, certezas } = leiturasFromOmrQuestoes(qs, oficial.length || qs.length || 10);
+    const cor = corNota(row.nota_zero_dez);
+
+    return (
+      <View key={String(row.id_correcao)} style={styles.card}>
+        <TouchableOpacity
+          style={styles.cardHead}
+          onPress={() => setAbertoId(sel ? null : row.id_correcao)}
+          activeOpacity={0.85}
+        >
+          <View style={[styles.gabIconMini, { backgroundColor: `${cor}18` }]}>
+            <MaterialCommunityIcons name="file-document-outline" size={22} color={cor} />
+          </View>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={styles.cardTitulo} numberOfLines={2}>
+              {row.titulo_prova || 'Prova'}
+            </Text>
+            <Text style={styles.cardMeta} numberOfLines={1}>
+              {row.nome_materia || 'Matéria'}
+            </Text>
+            {renderLinhaProfessor(row)}
+            <Text style={styles.cardData}>Nota: {fmtNota(row.nota_zero_dez)}</Text>
+          </View>
+          <MaterialCommunityIcons name={sel ? 'chevron-up' : 'chevron-down'} size={24} color="#999" />
+        </TouchableOpacity>
+        {sel && oficial.length > 0 ? (
+          <View style={styles.detail}>
+            <TouchableOpacity
+              style={styles.btnPdf}
+              onPress={() => gerarPdfRevisao(row.id_correcao)}
+              disabled={pdfBusyId === row.id_correcao}
+              accessibilityLabel="Gerar PDF da revisão"
+            >
+              {pdfBusyId === row.id_correcao ? (
+                <ActivityIndicator color="#FFF" size="small" />
+              ) : (
+                <>
+                  <MaterialCommunityIcons name="file-pdf-box" size={22} color="#FFF" style={{ marginRight: 8 }} />
+                  <Text style={styles.btnPdfTxt}>PDF — gabarito oficial e sua marcação</Text>
+                </>
+              )}
+            </TouchableOpacity>
+            <Text style={styles.pdfAjuda}>
+              Oficial da prova à esquerda; suas bolhas marcadas à direita. Em caso de dúvida, fale com o professor.
+            </Text>
+            <GabaritoOficialVersusLeitura
+              oficial={oficial}
+              leituras={leituras}
+              certezas={certezas}
+              tituloDireita="Suas marcações (salvas)"
+              scrollStyle={{ maxHeight: 280 }}
+            />
+          </View>
+        ) : sel ? (
+          <Text style={styles.semDet}>Detalhe por questão indisponível para este registro.</Text>
+        ) : null}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -772,6 +1330,35 @@ export default function CorrecoesProvaAluno({ user, onBack }) {
         <View style={{ width: 44 }} />
       </View>
 
+      <View style={[styles.abaBar, { backgroundColor: GREEN.pale }]}>
+        <TouchableOpacity
+          style={[styles.abaCel, aba === 'notas' && styles.abaCelAtiva]}
+          onPress={() => setAba('notas')}
+          activeOpacity={0.88}
+        >
+          <MaterialCommunityIcons
+            name="chart-timeline-variant"
+            size={20}
+            color={aba === 'notas' ? GREEN.primary : '#666'}
+            style={{ marginRight: 6 }}
+          />
+          <Text style={[styles.abaTxt, aba === 'notas' && styles.abaTxtAtiva]}>Histórico de notas</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.abaCel, aba === 'gabarito' && styles.abaCelAtiva]}
+          onPress={() => setAba('gabarito')}
+          activeOpacity={0.88}
+        >
+          <MaterialCommunityIcons
+            name="file-check-outline"
+            size={20}
+            color={aba === 'gabarito' ? GREEN.primary : '#666'}
+            style={{ marginRight: 6 }}
+          />
+          <Text style={[styles.abaTxt, aba === 'gabarito' && styles.abaTxtAtiva]}>Gabaritos</Text>
+        </TouchableOpacity>
+      </View>
+
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={GREEN.secondary} />
@@ -780,82 +1367,32 @@ export default function CorrecoesProvaAluno({ user, onBack }) {
         <View style={styles.center}>
           <MaterialCommunityIcons name="clipboard-text-off-outline" size={48} color="#BDBDBD" />
           <Text style={styles.emptyTit}>Nenhuma correção publicada</Text>
-          <Text style={styles.emptySub}>Quando o professor registrar sua prova por foto, a nota e o gabarito aparecem aqui.</Text>
+          <Text style={styles.emptySub}>
+            Quando o professor registrar sua prova por foto, a nota e o gabarito aparecem aqui.
+          </Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.intro}>
-            Corrigido automaticamente a partir da capa com bolhas. Em caso de dúvida, fale com o professor.
-          </Text>
-          {lista.map((row) => {
-            const sel = row.id_correcao === abertoId;
-            const qs = Array.isArray(row.questoes) ? row.questoes : [];
-            const oficial = qs.map((q) =>
-              String(q?.gabarito || '?').trim().toUpperCase().charAt(0),
-            );
-            const { leituras, certezas } = leiturasFromOmrQuestoes(qs, oficial.length || qs.length || 10);
-            return (
-              <View key={String(row.id_correcao)} style={styles.card}>
-                <TouchableOpacity
-                  style={styles.cardHead}
-                  onPress={() => setAbertoId(sel ? null : row.id_correcao)}
-                  activeOpacity={0.85}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.cardTitulo} numberOfLines={2}>
-                      {row.titulo_prova || 'Prova'}
-                    </Text>
-                    <Text style={styles.cardMeta} numberOfLines={2}>
-                      {row.nome_materia || 'Matéria'} · {row.nome_turma || ''}{row.turno_turma ? ` · ${row.turno_turma}` : ''}
-                    </Text>
-                    <Text style={styles.cardData}>Atualizado: {row.atualizado_em || '—'}</Text>
-                  </View>
-                  <View style={{ alignItems: 'flex-end', marginLeft: 8 }}>
-                    <Text style={styles.notaLabel}>Nota (0–10)</Text>
-                    <Text style={styles.notaVal}>{fmtNota(row.nota_zero_dez)}</Text>
-                    {row.nota_confiavel_zero_dez != null ? (
-                      <Text style={styles.notaConf}>
-                        Confiável: {fmtNota(row.nota_confiavel_zero_dez)} ({row.acertos_total ?? 0}/{row.total_questoes ?? 0}{' '}
-                        acertos)
-                      </Text>
-                    ) : null}
-                  </View>
-                  <MaterialCommunityIcons name={sel ? 'chevron-up' : 'chevron-down'} size={24} color="#999" />
-                </TouchableOpacity>
-                {sel && oficial.length > 0 ? (
-                  <View style={styles.detail}>
-                    <TouchableOpacity
-                      style={styles.btnPdf}
-                      onPress={() => gerarPdfRevisao(row.id_correcao)}
-                      disabled={pdfBusyId === row.id_correcao}
-                      accessibilityLabel="Gerar PDF da revisão"
-                    >
-                      {pdfBusyId === row.id_correcao ? (
-                        <ActivityIndicator color="#FFF" size="small" />
-                      ) : (
-                        <>
-                          <MaterialCommunityIcons name="file-pdf-box" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                          <Text style={styles.btnPdfTxt}>PDF — gabarito oficial e sua marcação</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                    <Text style={styles.pdfAjuda}>
-                      O PDF inclui as figuras cadastradas no enunciado de cada questão; em seguida, se o professor enviou outra imagem só na correção, ela aparece separada. Também há a foto da capa quando guardada e as grades de bolhas.
-                    </Text>
-                    <GabaritoOficialVersusLeitura
-                      oficial={oficial}
-                      leituras={leituras}
-                      certezas={certezas}
-                      tituloDireita="Suas marcações (salvas)"
-                      scrollStyle={{ maxHeight: 280 }}
-                    />
-                  </View>
-                ) : sel ? (
-                  <Text style={styles.semDet}>Detalhe por questão indisponível para este registro.</Text>
-                ) : null}
-              </View>
-            );
-          })}
+          {aba === 'notas' ? (
+            <>
+              {renderResumoHero()}
+              {renderInsight()}
+              {renderTendenciaSpark()}
+              {renderDistribuicao()}
+              {renderMaterias()}
+              {renderConquistas()}
+              {renderDestaqueMelhor()}
+              {renderFiltrosLista()}
+              {renderListaNotas()}
+            </>
+          ) : (
+            <>
+              <Text style={styles.intro}>
+                Compare o gabarito oficial com o que foi lido na sua folha. Toque na prova para expandir ou gere o PDF completo.
+              </Text>
+              {lista.map(renderCardGabarito)}
+            </>
+          )}
         </ScrollView>
       )}
     </View>
@@ -876,11 +1413,210 @@ const styles = StyleSheet.create({
   },
   headerBtn: { padding: 12 },
   headerTitle: { color: '#FFF', fontSize: 17, fontWeight: 'bold', flex: 1, textAlign: 'center' },
+  abaBar: { flexDirection: 'row', marginHorizontal: 12, marginTop: 10, marginBottom: 4, borderRadius: 14, padding: 4 },
+  abaCel: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  abaCelAtiva: { backgroundColor: '#FFF', elevation: 2 },
+  abaTxt: { fontSize: 12, fontWeight: '600', color: '#666' },
+  abaTxtAtiva: { color: '#1B5E20', fontWeight: '700' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 32 },
   scroll: { padding: 16, paddingBottom: 32 },
   intro: { fontSize: 13, color: '#546E57', marginBottom: 14, lineHeight: 20 },
   emptyTit: { fontSize: 17, fontWeight: 'bold', color: '#555', marginTop: 14, textAlign: 'center' },
   emptySub: { fontSize: 14, color: '#888', marginTop: 8, textAlign: 'center', lineHeight: 20 },
+
+  hero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 18,
+    padding: 18,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E8F5E9',
+    elevation: 3,
+    shadowColor: '#1B5E20',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  heroLeft: { flex: 1 },
+  heroLabel: { fontSize: 12, fontWeight: '700', color: '#757575', textTransform: 'uppercase', letterSpacing: 0.6 },
+  heroMedia: { fontSize: 36, fontWeight: '900', marginTop: 4 },
+  heroSub: { fontSize: 12, color: '#888', marginTop: 4 },
+  heroIconWrap: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
+  heroMiniRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, flexWrap: 'wrap' },
+  heroMini: { alignItems: 'center', minWidth: 52 },
+  heroMiniVal: { fontSize: 14, fontWeight: '800', color: '#333', marginTop: 2 },
+  heroMiniLab: { fontSize: 10, color: '#999', marginTop: 1 },
+  heroMiniDiv: { width: 1, height: 28, backgroundColor: '#E0E0E0', marginHorizontal: 10 },
+
+  insightBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FFFDE7',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#FFF9C4',
+  },
+  insightTxt: { flex: 1, marginLeft: 10, fontSize: 13, color: '#5D4037', lineHeight: 20 },
+
+  painel: {
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#EEEEEE',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  painelFlush: { marginBottom: 14 },
+  painelHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  painelTit: { flex: 1, fontSize: 15, fontWeight: '800', color: '#1B5E20', marginLeft: 8 },
+  painelSub: { fontSize: 12, color: '#888', marginBottom: 12 },
+  tagTend: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  tagTendTxt: { fontSize: 11, fontWeight: '800' },
+
+  sparkRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 80, paddingTop: 8 },
+  sparkCol: { flex: 1, alignItems: 'center', marginHorizontal: 2 },
+  sparkBar: { width: '70%', maxWidth: 28, borderRadius: 6, minHeight: 8 },
+  sparkNota: { fontSize: 10, fontWeight: '700', marginTop: 6 },
+
+  faixaRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  faixaLab: { width: 52, fontSize: 12, fontWeight: '600', color: '#555' },
+  faixaTrack: { flex: 1, height: 10, backgroundColor: '#ECEFF1', borderRadius: 5, overflow: 'hidden', marginHorizontal: 8 },
+  faixaFill: { height: '100%', borderRadius: 5 },
+  faixaCnt: { width: 20, fontSize: 13, fontWeight: '800', color: '#333', textAlign: 'right' },
+
+  matRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#EEE' },
+  matNome: { fontSize: 14, fontWeight: '700', color: '#212121' },
+  matQtd: { fontSize: 11, color: '#999', marginTop: 2 },
+  matDir: { width: 72, alignItems: 'flex-end' },
+  matMedia: { fontSize: 18, fontWeight: '900' },
+  matBarTrack: { width: 72, height: 4, backgroundColor: '#ECEFF1', borderRadius: 2, marginTop: 6, overflow: 'hidden' },
+  matBarFill: { height: '100%', borderRadius: 2 },
+
+  conqRow: { paddingHorizontal: 16, paddingBottom: 4, gap: 10 },
+  conqCard: {
+    width: 108,
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1.5,
+    marginRight: 10,
+    alignItems: 'center',
+    elevation: 1,
+  },
+  conqIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  conqTit: { fontSize: 12, fontWeight: '800', color: '#333', textAlign: 'center' },
+  conqSub: { fontSize: 10, color: '#888', marginTop: 4, textAlign: 'center' },
+
+  destaqueCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderLeftWidth: 5,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  destaqueBadge: { width: 52, height: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  destaqueLab: { fontSize: 11, fontWeight: '700', color: '#888', textTransform: 'uppercase', letterSpacing: 0.5 },
+  destaqueTit: { fontSize: 15, fontWeight: '800', color: '#212121', marginTop: 2 },
+  destaqueMeta: { fontSize: 12, color: '#666', marginTop: 4 },
+  destaqueProf: { fontSize: 11, color: '#33691E', marginTop: 6, fontWeight: '600' },
+
+  filtroRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 },
+  filtroLab: { fontSize: 13, fontWeight: '600', color: '#555', marginRight: 8 },
+  filtroChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#C8E6C9',
+    backgroundColor: '#FFF',
+    marginRight: 8,
+    marginBottom: 4,
+  },
+  filtroChipAtivo: { backgroundColor: GREEN.primary, borderColor: GREEN.primary },
+  filtroChipTxt: { fontSize: 12, fontWeight: '700', color: '#424242' },
+  filtroChipTxtAtivo: { color: '#FFF' },
+
+  listaSecTit: { fontSize: 14, fontWeight: '800', color: '#555', marginBottom: 10, textTransform: 'uppercase', letterSpacing: 0.8 },
+  novoTag: { alignSelf: 'flex-start', backgroundColor: GREEN.primary, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginBottom: 6 },
+  novoTagTxt: { fontSize: 10, fontWeight: '800', color: '#FFF', letterSpacing: 0.4 },
+
+  notaChipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 6, gap: 6 },
+  notaChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  notaChipTxt: { fontSize: 11, fontWeight: '800' },
+  notaChipMat: { maxWidth: '60%', backgroundColor: '#F5F5F5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  notaChipMatTxt: { fontSize: 11, color: '#616161', fontWeight: '600' },
+
+  notaHistCard: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#EEEEEE',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  notaBadge: {
+    width: 72,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    borderWidth: 2,
+    paddingVertical: 10,
+    marginRight: 12,
+  },
+  notaBadgeNum: { fontSize: 22, fontWeight: '900' },
+  notaBadgeEsc: { fontSize: 10, color: '#9E9E9E', marginTop: 2, fontWeight: '600' },
+  notaHistBody: { flex: 1 },
+  notaHistTit: { fontSize: 16, fontWeight: '700', color: '#212121', lineHeight: 22 },
+  notaHistMeta: { fontSize: 12, color: '#666', marginTop: 4 },
+  acertosBlock: { marginTop: 10 },
+  acertosLinha: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  acertosTxt: { fontSize: 12, color: '#555', fontWeight: '600' },
+  acertosPct: { fontSize: 12, fontWeight: '800' },
+  progressTrack: { height: 6, backgroundColor: '#ECEFF1', borderRadius: 3, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 3 },
+  notaConfLinha: { fontSize: 11, color: '#888', marginTop: 8 },
+  notaHistData: { fontSize: 11, color: '#AAA', marginTop: 6 },
+  autorLinha: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 8, gap: 6 },
+  autorTxt: { flex: 1, fontSize: 11, color: '#33691E', fontWeight: '600', lineHeight: 16 },
+  btnVerGabarito: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E8F5E9',
+  },
+  btnVerGabaritoTxt: { flex: 1, marginLeft: 6, fontSize: 14, fontWeight: '700', color: GREEN.primary },
+
   card: {
     backgroundColor: '#FFF',
     borderRadius: 16,
@@ -893,12 +1629,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
   },
   cardHead: { flexDirection: 'row', alignItems: 'center', padding: 14 },
+  gabIconMini: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   cardTitulo: { fontSize: 16, fontWeight: '700', color: '#1B5E20' },
   cardMeta: { fontSize: 12, color: '#666', marginTop: 4 },
   cardData: { fontSize: 11, color: '#999', marginTop: 6 },
-  notaLabel: { fontSize: 11, fontWeight: '700', color: '#757575', textTransform: 'uppercase' },
-  notaVal: { fontSize: 22, fontWeight: '800', color: GREEN.primary },
-  notaConf: { fontSize: 11, color: '#888', marginTop: 4, maxWidth: 140, textAlign: 'right' },
   detail: { paddingHorizontal: 12, paddingBottom: 14, borderTopWidth: 1, borderTopColor: '#E8F5E9' },
   btnPdf: {
     flexDirection: 'row',

@@ -351,8 +351,8 @@ export default function HomeProfessor({ user, onLogout }) {
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.card} onPress={() => setSubtela('mediasTurmas')}>
-          <View style={[styles.iconBox, { backgroundColor: '#E0F2F1' }]}>
-            <MaterialCommunityIcons name="chart-box-outline" size={32} color="#00695C" />
+          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
+            <MaterialCommunityIcons name="chart-box-outline" size={32} color={blueTheme.secondary} />
           </View>
           <View style={styles.cardInfo}>
             <Text style={styles.cardTitle}>Médias por turmas</Text>

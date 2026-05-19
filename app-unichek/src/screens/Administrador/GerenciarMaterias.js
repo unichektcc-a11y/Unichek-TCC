@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
@@ -6,17 +6,16 @@ import { getApiUrl } from '../../config/api';
 export default function GerenciarMaterias({ onBack }) {
   const [loading, setLoading] = useState(false);
   const [materias, setMaterias] = useState([]);
-  const [professores, setProfessores] = useState([]);
-  const [turmas, setTurmas] = useState([]);
 
   const [nomeMateria, setNomeMateria] = useState('');
-  const [profsSelecionados, setProfsSelecionados] = useState([]);
-  const [turmasSelecionadas, setTurmasSelecionadas] = useState([]);
   const [editandoId, setEditandoId] = useState(null);
+  const [materiasSelecionadas, setMateriasSelecionadas] = useState([]);
 
-  const [mostrarProfs, setMostrarProfs] = useState(false);
-  const [mostrarTurmas, setMostrarTurmas] = useState(false);
   const scrollRef = useRef(null);
+
+  const resumo = useMemo(() => ({
+    materias: materias.length,
+  }), [materias.length]);
 
   const irAoTopo = () => {
     requestAnimationFrame(() => {
@@ -30,64 +29,43 @@ export default function GerenciarMaterias({ onBack }) {
     setLoading(true);
     try {
       const baseUrl = await getApiUrl();
-      const [resM, resU, resT] = await Promise.all([
-        fetch(`${baseUrl}/admin/materias`),
-        fetch(`${baseUrl}/admin/usuarios`),
-        fetch(`${baseUrl}/admin/turmas`)
-      ]);
+      const resM = await fetch(`${baseUrl}/admin/materias`);
       const dataM = await resM.json();
-      const dataU = await resU.json();
-      const dataT = await resT.json();
 
       if (dataM.success) setMaterias(dataM.lista);
-      if (dataU.success) setProfessores(dataU.lista.filter(u => u.tipo === 'professor'));
-      if (dataT.success) setTurmas(dataT.lista);
     } catch (e) { Alert.alert("Erro", "Falha ao carregar."); }
     finally { setLoading(false); }
-  };
-
-  const toggleItem = (id, lista, setLista) => {
-    setLista(lista.includes(id) ? lista.filter(i => i !== id) : [...lista, id]);
   };
 
   const prepararEdicao = (m) => {
     setEditandoId(m.id);
     setNomeMateria(m.nome_materia);
-    // IMPORTANTE: Sua API deve retornar esses IDs como arrays
-    setProfsSelecionados(m.professores_ids || []);
-    setTurmasSelecionadas(m.turmas_ids || []);
-    setMostrarProfs(true);
-    setMostrarTurmas(true);
     irAoTopo();
   };
 
   const cancelarEdicao = () => {
     setEditandoId(null);
     setNomeMateria('');
-    setProfsSelecionados([]);
-    setTurmasSelecionadas([]);
-    setMostrarProfs(false);
-    setMostrarTurmas(false);
   };
 
   const salvar = async () => {
-    if (!nomeMateria || profsSelecionados.length === 0 || turmasSelecionadas.length === 0) {
-      return Alert.alert("Erro", "Preencha o nome e selecione os vínculos.");
+    if (!nomeMateria.trim()) {
+      return Alert.alert("Erro", "Preencha o nome da matéria.");
     }
     setLoading(true);
     try {
       const baseUrl = await getApiUrl();
       // Usando a rota v2 que criamos para múltiplos vínculos
-      const url = editandoId ? `${baseUrl}/admin/materias/v2/${editandoId}` : `${baseUrl}/admin/materias/v2`;
+      const url = editandoId ? `${baseUrl}/admin/materias/${editandoId}` : `${baseUrl}/admin/materias`;
       const metodo = editandoId ? 'PUT' : 'POST';
 
       const res = await fetch(url, {
         method: metodo,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
-          nome_materia: nomeMateria, 
-          professores: profsSelecionados, 
-          turmas: turmasSelecionadas 
+          nome_materia: nomeMateria.trim(), 
+          professores: [], 
+          turmas: []
         })
       });
       const data = await res.json();
@@ -103,12 +81,57 @@ export default function GerenciarMaterias({ onBack }) {
   };
 
   const excluirMateria = (id) => {
-    Alert.alert("Excluir", "Remover esta grade?", [
+    Alert.alert("Excluir", "Remover esta matéria? Provas, grades e vínculos relacionados também serão limpos.", [
       { text: "Não" },
       { text: "Sim", onPress: async () => {
+        try {
           const baseUrl = await getApiUrl();
-          await fetch(`${baseUrl}/admin/materias/${id}`, { method: 'DELETE' });
+          const res = await fetch(`${baseUrl}/admin/materias/${id}`, { method: 'DELETE' });
+          const data = await res.json();
+          if (!data.success) {
+            return Alert.alert("Falha", data.message || "Não foi possível excluir a matéria.");
+          }
+          Alert.alert("Sucesso", "Matéria excluída.");
           carregarDados();
+        } catch {
+          Alert.alert("Erro", "Falha ao conectar com o servidor.");
+        }
+      }}
+    ]);
+  };
+
+  const toggleMateriaSelecionada = (id) => {
+    const mid = Number(id);
+    setMateriasSelecionadas((prev) =>
+      prev.includes(mid) ? prev.filter((x) => x !== mid) : [...prev, mid],
+    );
+  };
+
+  const excluirSelecionadas = () => {
+    if (materiasSelecionadas.length === 0) {
+      return Alert.alert("Excluir", "Selecione ao menos uma matéria.");
+    }
+    Alert.alert("Excluir em lote", `Remover ${materiasSelecionadas.length} matéria(s) selecionada(s)?`, [
+      { text: "Não" },
+      { text: "Sim", onPress: async () => {
+        try {
+          const baseUrl = await getApiUrl();
+          const resultados = await Promise.all(
+            materiasSelecionadas.map(async (id) => {
+              const res = await fetch(`${baseUrl}/admin/materias/${id}`, { method: 'DELETE' });
+              return res.json();
+            })
+          );
+          const falha = resultados.find((r) => !r.success);
+          if (falha) {
+            return Alert.alert("Falha", falha.message || "Alguma matéria não pôde ser excluída.");
+          }
+          setMateriasSelecionadas([]);
+          Alert.alert("Sucesso", "Matérias selecionadas excluídas.");
+          carregarDados();
+        } catch {
+          Alert.alert("Erro", "Falha ao conectar com o servidor.");
+        }
       }}
     ]);
   };
@@ -117,50 +140,33 @@ export default function GerenciarMaterias({ onBack }) {
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack}><MaterialCommunityIcons name="arrow-left" size={30} color="#FFF" /></TouchableOpacity>
-        <Text style={styles.headerTitle}>Gestão de Grades</Text>
+        <Text style={styles.headerTitle}>Gestão de Matérias</Text>
         <View style={{width: 30}} />
       </View>
 
       <ScrollView ref={scrollRef} style={styles.content}>
+        <View style={styles.resumoGrid}>
+          <View style={[styles.resumoCard, { borderLeftColor: '#2E7D32' }]}>
+            <MaterialCommunityIcons name="bookshelf" size={22} color="#2E7D32" />
+            <Text style={styles.resumoNum}>{resumo.materias}</Text>
+            <Text style={styles.resumoLab}>Matérias</Text>
+          </View>
+        </View>
+
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>{editandoId ? "Editar Grade" : "Nova Grade"}</Text>
+          <View style={styles.cardHeader}>
+            <View>
+              <Text style={styles.cardEyebrow}>Catálogo de matérias</Text>
+              <Text style={styles.cardTitle}>{editandoId ? "Editar matéria" : "Nova matéria"}</Text>
+            </View>
+            <View style={styles.statusPill}>
+              <Text style={styles.statusPillText}>{editandoId ? 'Editando' : 'Cadastro'}</Text>
+            </View>
+          </View>
+          <Text style={styles.helperText}>
+            Cadastre apenas o nome da matéria. Professores ficam em Gestão de Cursos, e semestre/ementa ficam na Grade Curricular.
+          </Text>
           <TextInput style={styles.input} placeholder="Nome da Matéria" value={nomeMateria} onChangeText={setNomeMateria} />
-
-          {/* SELETOR PROFESSORES */}
-          <TouchableOpacity style={styles.collapseHeader} onPress={() => setMostrarProfs(!mostrarProfs)}>
-            <Text style={styles.collapseTitle}>Professores ({profsSelecionados.length})</Text>
-            <MaterialCommunityIcons name={mostrarProfs ? "chevron-up" : "chevron-down"} size={24} color="#1A4371" />
-          </TouchableOpacity>
-          {mostrarProfs && (
-            <View style={styles.boxScroll}>
-              <ScrollView nestedScrollEnabled={true}>
-                {professores.map(p => (
-                  <TouchableOpacity key={p.id} style={styles.itemSelecao} onPress={() => toggleItem(p.id, profsSelecionados, setProfsSelecionados)}>
-                    <MaterialCommunityIcons name={profsSelecionados.includes(p.id) ? "checkbox-marked" : "checkbox-blank-outline"} size={22} color="#1A4371" />
-                    <Text style={styles.textItem}>{p.nome}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* SELETOR TURMAS */}
-          <TouchableOpacity style={styles.collapseHeader} onPress={() => setMostrarTurmas(!mostrarTurmas)}>
-            <Text style={styles.collapseTitle}>Turmas ({turmasSelecionadas.length})</Text>
-            <MaterialCommunityIcons name={mostrarTurmas ? "chevron-up" : "chevron-down"} size={24} color="#1A4371" />
-          </TouchableOpacity>
-          {mostrarTurmas && (
-            <View style={styles.boxScroll}>
-              <ScrollView nestedScrollEnabled={true}>
-                {turmas.map(t => (
-                  <TouchableOpacity key={t.id} style={styles.itemSelecao} onPress={() => toggleItem(t.id, turmasSelecionadas, setTurmasSelecionadas)}>
-                    <MaterialCommunityIcons name={turmasSelecionadas.includes(t.id) ? "checkbox-marked" : "checkbox-blank-outline"} size={22} color="#1A4371" />
-                    <Text style={styles.textItem}>{t.nome_turma} ({t.periodo})</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          )}
 
           <TouchableOpacity style={styles.btnSalvar} onPress={salvar}>
             {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>{editandoId ? "ATUALIZAR" : "CADASTRAR"}</Text>}
@@ -168,12 +174,25 @@ export default function GerenciarMaterias({ onBack }) {
           {editandoId && <TouchableOpacity onPress={cancelarEdicao} style={{marginTop:12, alignItems:'center'}}><Text style={{color:'#666', fontWeight:'bold'}}>Cancelar Edição</Text></TouchableOpacity>}
         </View>
 
-        <Text style={styles.subTitulo}>Grades Ativas</Text>
+        <Text style={styles.subTitulo}>Matérias cadastradas</Text>
+        {materiasSelecionadas.length > 0 ? (
+          <TouchableOpacity style={styles.btnExcluirLote} onPress={excluirSelecionadas}>
+            <MaterialCommunityIcons name="trash-can-outline" size={18} color="#FFF" />
+            <Text style={styles.btnExcluirLoteTxt}>Excluir {materiasSelecionadas.length} selecionada(s)</Text>
+          </TouchableOpacity>
+        ) : null}
         {materias.map(m => (
-          <View key={m.id} style={styles.cardMateria}>
+          <View key={m.id} style={[styles.cardMateria, materiasSelecionadas.includes(Number(m.id)) && styles.cardMateriaSelecionada]}>
+            <TouchableOpacity onPress={() => toggleMateriaSelecionada(m.id)} style={{marginRight: 10}}>
+              <MaterialCommunityIcons
+                name={materiasSelecionadas.includes(Number(m.id)) ? "checkbox-marked" : "checkbox-blank-outline"}
+                size={23}
+                color={materiasSelecionadas.includes(Number(m.id)) ? "#B22222" : "#78909C"}
+              />
+            </TouchableOpacity>
             <View style={{flex:1}}>
               <Text style={styles.nomeMat}>{m.nome_materia}</Text>
-              <Text style={styles.infoMat}>Vínculos: {m.turmas_nomes || 'Nenhuma'}</Text>
+              <Text style={styles.infoMat}>Vínculos definidos em cursos e grade curricular</Text>
             </View>
             <View style={styles.acoes}>
               <TouchableOpacity onPress={() => prepararEdicao(m)} style={{marginRight: 15}}>
@@ -196,19 +215,32 @@ const styles = StyleSheet.create({
   header: { backgroundColor: '#1A4371', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   content: { padding: 15 },
-  card: { backgroundColor: '#FFF', padding: 20, borderRadius: 15, elevation: 4, marginBottom: 20 },
-  cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 15 },
+  resumoGrid: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  resumoCard: { flex: 1, backgroundColor: '#FFF', borderRadius: 14, padding: 12, borderLeftWidth: 4, elevation: 2 },
+  resumoNum: { fontSize: 22, fontWeight: 'bold', color: '#263238', marginTop: 6 },
+  resumoLab: { fontSize: 11, color: '#78909C', fontWeight: '700' },
+  card: { backgroundColor: '#FFF', padding: 20, borderRadius: 18, elevation: 4, marginBottom: 20 },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 },
+  cardEyebrow: { color: '#1A4371', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 },
+  cardTitle: { fontSize: 20, fontWeight: 'bold', color: '#263238', marginTop: 2 },
+  statusPill: { backgroundColor: '#E3F2FD', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  statusPillText: { color: '#1A4371', fontSize: 11, fontWeight: '800' },
+  helperText: { color: '#78909C', fontSize: 13, lineHeight: 18, marginBottom: 14 },
   input: { backgroundColor: '#F9F9F9', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#EEE', marginBottom: 15 },
-  collapseHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#F0F4F8', padding: 12, borderRadius: 8, marginBottom: 10, borderWidth: 1, borderColor: '#D1D9E0' },
+  collapseHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#F0F4F8', padding: 12, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#D1D9E0' },
   collapseTitle: { fontSize: 14, fontWeight: 'bold', color: '#1A4371' },
+  collapseSub: { color: '#78909C', fontSize: 11, marginTop: 2 },
   boxScroll: { height: 150, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#EEE', borderRadius: 8, marginBottom: 15, overflow: 'hidden' },
   itemSelecao: { flexDirection: 'row', alignItems: 'center', padding: 12, borderBottomWidth: 1, borderBottomColor: '#F5F5F5' },
   textItem: { marginLeft: 10, fontSize: 13, color: '#444' },
   btnSalvar: { backgroundColor: '#a52514', padding: 18, borderRadius: 10, alignItems: 'center', marginTop: 10 },
   btnText: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
-  subTitulo: { fontSize: 16, fontWeight: 'bold', color: '#666', marginBottom: 10, marginLeft: 5 },
-  cardMateria: { backgroundColor: '#FFF', padding: 15, borderRadius: 12, marginBottom: 10, flexDirection: 'row', alignItems: 'center', elevation: 1 },
+  subTitulo: { fontSize: 18, fontWeight: 'bold', color: '#263238', marginBottom: 10, marginLeft: 5 },
+  cardMateria: { backgroundColor: '#FFF', padding: 15, borderRadius: 14, marginBottom: 10, flexDirection: 'row', alignItems: 'center', elevation: 1 },
+  cardMateriaSelecionada: { backgroundColor: '#FFF8F8', borderWidth: 1, borderColor: '#B22222' },
   nomeMat: { fontSize: 15, fontWeight: 'bold', color: '#333' },
-  infoMat: { fontSize: 11, color: '#888', marginTop: 3 },
+  infoMat: { fontSize: 11, color: '#78909C', marginTop: 3 },
+  btnExcluirLote: { backgroundColor: '#B22222', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  btnExcluirLoteTxt: { color: '#FFF', fontWeight: 'bold', marginLeft: 7 },
   acoes: { flexDirection: 'row' }
 });

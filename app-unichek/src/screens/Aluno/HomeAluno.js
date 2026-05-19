@@ -95,8 +95,7 @@ export default function HomeAluno({ user, onLogout }) {
   const atalhosAluno = [
     { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
     { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
-    { k: 'gabarito', label: 'Gabarito', icon: 'file-check-outline', cor: '#00897B' },
-    { k: 'notas', label: 'Notas', icon: 'chart-box-outline', cor: '#7B1FA2' },
+    { k: 'correcoes', label: 'Notas', icon: 'chart-box-outline', cor: '#7B1FA2' },
   ];
 
   const onAtalhoAluno = (k) => {
@@ -108,9 +107,8 @@ export default function HomeAluno({ user, onLogout }) {
       setSubtela('materiais');
       return;
     }
-    if (k === 'gabarito' || k === 'notas') {
+    if (k === 'correcoes') {
       setSubtela('correcoes');
-      return;
     }
   };
 
@@ -304,22 +302,13 @@ export default function HomeAluno({ user, onLogout }) {
 
         <TouchableOpacity style={styles.card} onPress={() => setSubtela('correcoes')}>
           <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
-            <MaterialCommunityIcons name="file-check-outline" size={32} color={greenTheme.secondary} />
+            <MaterialCommunityIcons name="chart-timeline-variant" size={32} color={greenTheme.secondary} />
           </View>
           <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Acesso ao Gabarito</Text>
-            <Text style={styles.cardSubtitle}>Veja as respostas das avaliações.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('correcoes')}>
-          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
-            <MaterialCommunityIcons name="chart-box-outline" size={32} color={greenTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Histórico de Notas</Text>
-            <Text style={styles.cardSubtitle}>Consulte seu desempenho semestral.</Text>
+            <Text style={styles.cardTitle}>Notas e gabaritos</Text>
+            <Text style={styles.cardSubtitle}>
+              Histórico de notas das provas corrigidas e acesso ao gabarito oficial com suas marcações.
+            </Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
         </TouchableOpacity>

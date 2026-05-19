@@ -1,6 +1,6 @@
 // src/config/api.js
 const PORT = '3000';
-const IP_FIXO = '10.209.11.147'; // Quando mudar de rede, você só mexe aqui!
+const IP_FIXO = '10.160.1.93'; // Quando mudar de rede, você só mexe aqui!
 
 export const getApiUrl = async () => {
   return `http://${IP_FIXO}:${PORT}`;

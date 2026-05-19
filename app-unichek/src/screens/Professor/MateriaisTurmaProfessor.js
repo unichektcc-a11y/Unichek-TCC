@@ -18,6 +18,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { getApiUrl } from '../../config/api';
 import MaterialPreviewModal, { MaterialLocalPreview } from '../../components/MaterialPreviewModal';
+import { textoPublicadoPor } from '../../utils/rotuloAutor';
 
 function numId(v) {
   const n = Number(v);
@@ -379,11 +380,21 @@ export default function MateriaisTurmaProfessor({ user, onBack }) {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardTit}>{it.titulo}</Text>
                     {it.descricao ? <Text style={styles.cardDesc}>{it.descricao}</Text> : null}
+                    <View style={styles.autorLinha}>
+                      <MaterialCommunityIcons
+                        name={meu ? 'account-check-outline' : 'account-tie-outline'}
+                        size={15}
+                        color={meu ? blueTheme.secondary : '#78909C'}
+                      />
+                      <Text style={[styles.autorTxt, meu && { color: blueTheme.primary }]} numberOfLines={1}>
+                        {textoPublicadoPor(it.nome_professor, { voce: meu })}
+                        {it.dt_publicacao ? ` · ${it.dt_publicacao}` : ''}
+                      </Text>
+                    </View>
                     <Text style={styles.cardMeta} numberOfLines={1}>
-                      {it.nome_arquivo} · {it.nome_professor}
+                      {it.nome_arquivo}
                       {it.nome_materia ? ` · ${it.nome_materia}` : ''}
                     </Text>
-                    <Text style={styles.cardData}>{it.dt_publicacao}</Text>
                   </View>
                   <View style={styles.cardActions}>
                     <TouchableOpacity onPress={() => abrirPreviaServidor(it)} style={styles.iconAct}>
@@ -490,6 +501,8 @@ const styles = StyleSheet.create({
   },
   cardTit: { fontSize: 15, fontWeight: '700', color: '#1A237E' },
   cardDesc: { fontSize: 13, color: '#555', marginTop: 4, lineHeight: 18 },
+  autorLinha: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 6 },
+  autorTxt: { flex: 1, fontSize: 12, color: '#546E7A', fontWeight: '600' },
   cardMeta: { fontSize: 12, color: '#777', marginTop: 6 },
   cardData: { fontSize: 11, color: '#999', marginTop: 4 },
   cardActions: { flexDirection: 'column', marginLeft: 8 },

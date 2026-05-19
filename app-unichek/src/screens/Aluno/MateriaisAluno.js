@@ -12,6 +12,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import MaterialPreviewModal from '../../components/MaterialPreviewModal';
+import { textoPublicadoPor } from '../../utils/rotuloAutor';
 
 function numId(v) {
   const n = Number(v);
@@ -114,12 +115,18 @@ export default function MateriaisAluno({ user, onBack }) {
                       {it.descricao}
                     </Text>
                   ) : null}
+                  <View style={styles.autorLinha}>
+                    <MaterialCommunityIcons name="account-tie-outline" size={15} color="#558B2F" />
+                    <Text style={styles.autorTxt} numberOfLines={1}>
+                      {textoPublicadoPor(it.nome_professor)}
+                      {it.dt_publicacao ? ` · ${it.dt_publicacao}` : ''}
+                    </Text>
+                  </View>
                   <Text style={styles.cardMeta} numberOfLines={1}>
-                    {it.nome_arquivo} · {it.nome_professor}
+                    {it.nome_arquivo}
                     {it.nome_materia ? ` · ${it.nome_materia}` : ''}
                   </Text>
                   <Text style={styles.cardHint}>Toque para pré-visualizar · use o botão no topo da prévia para baixar</Text>
-                  <Text style={styles.cardData}>{it.dt_publicacao}</Text>
                 </View>
                 <MaterialCommunityIcons name="eye-outline" size={26} color={greenTheme.secondary} />
               </TouchableOpacity>
@@ -179,6 +186,8 @@ const styles = StyleSheet.create({
   iconBox: { width: 48, height: 48, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   cardTit: { fontSize: 16, fontWeight: '700', color: '#1B5E20' },
   cardDesc: { fontSize: 13, color: '#555', marginTop: 4, lineHeight: 18 },
+  autorLinha: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 6 },
+  autorTxt: { flex: 1, fontSize: 12, color: '#33691E', fontWeight: '600' },
   cardMeta: { fontSize: 12, color: '#777', marginTop: 6 },
   cardHint: { fontSize: 11, color: '#81C784', marginTop: 6, fontWeight: '600' },
   cardData: { fontSize: 11, color: '#999', marginTop: 4 },

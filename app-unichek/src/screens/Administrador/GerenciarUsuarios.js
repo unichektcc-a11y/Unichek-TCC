@@ -4,6 +4,12 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import { Picker } from '@react-native-picker/picker';
 
+const PERFIS = [
+  { key: 'admin', label: 'Admins', icon: 'shield-account', cor: '#B22222' },
+  { key: 'professor', label: 'Professores', icon: 'account-tie', cor: '#1A4371' },
+  { key: 'aluno', label: 'Alunos', icon: 'school', cor: '#7DB643' },
+];
+
 export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
   const [loading, setLoading] = useState(false);
   const [usuarios, setUsuarios] = useState([]);
@@ -15,12 +21,13 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
   const [senha, setSenha] = useState('');
   const [tipo, setTipo] = useState('aluno');
   const [idTurma, setIdTurma] = useState(null);
-  const [turmasProfessor, setTurmasProfessor] = useState([]);
   const [email, setEmail] = useState('');
   
   // Estado para controle de Edição
   const [editandoId, setEditandoId] = useState(null);
+  const [idSolicitacaoAcesso, setIdSolicitacaoAcesso] = useState(null);
   const [buscaListaUsuarios, setBuscaListaUsuarios] = useState('');
+  const [usuariosSelecionados, setUsuariosSelecionados] = useState([]);
   const scrollRef = useRef(null);
 
   const usuariosFiltrados = useMemo(() => {
@@ -43,6 +50,13 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
     });
   }, [usuarios, buscaListaUsuarios]);
 
+  const totaisPorPerfil = useMemo(() => {
+    return PERFIS.reduce((acc, p) => {
+      acc[p.key] = usuarios.filter((u) => u.tipo === p.key).length;
+      return acc;
+    }, {});
+  }, [usuarios]);
+
   const irAoTopo = () => {
     requestAnimationFrame(() => {
       scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -59,8 +73,8 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
       setRa(dadosPrePreenchidos.ra || dadosPrePreenchidos.RA || '');
       setEmail(dadosPrePreenchidos.email || dadosPrePreenchidos.Email || '');
       setTipo(dadosPrePreenchidos.tipo || dadosPrePreenchidos.Tipo_Perfil || 'aluno');
-      
-      console.log("Dados injetados com sucesso:", dadosPrePreenchidos);
+      const sid = dadosPrePreenchidos.id ?? dadosPrePreenchidos.Id;
+      setIdSolicitacaoAcesso(sid != null ? Number(sid) : null);
     }
   }, [dadosPrePreenchidos]);
 
@@ -88,61 +102,56 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
     setSenha(''); // Senha em branco por segurança na edição
     setTipo(u.tipo);
     setIdTurma(u.id_turma || null);
-    setTurmasProfessor(u.turmas_vinc || []);
+    setIdSolicitacaoAcesso(null);
     setEmail(u.email || '');
     irAoTopo();
   };
 
   const cancelarEdicao = () => {
     setEditandoId(null);
-    setNome(''); setRa(''); setSenha(''); setTurmasProfessor([]); setIdTurma(null);
+    setIdSolicitacaoAcesso(null);
+    setNome(''); setRa(''); setSenha(''); setIdTurma(null);
     setEmail('');
-  };
-
-  const toggleTurmaProfessor = (id) => {
-    setTurmasProfessor(prev => 
-      prev.includes(id) ? prev.filter(t => t !== id) : [...prev, id]
-    );
   };
 
   const salvar = async () => {
     // 1. Verificação de trava (Se já estiver carregando, não faz nada)
     if (loading) return;
 
-    // 2. Validação de campos obrigatórios
-    if (!nome || !ra) {
+    if (!nome.trim() || !ra.trim()) {
         return Alert.alert("Atenção", "Nome e RA são obrigatórios.");
     }
-
+    if (tipo === 'aluno' && !idTurma) {
+        return Alert.alert("Atenção", "Selecione a turma do aluno.");
+    }
     setLoading(true);
-    console.log("Iniciando processo de salvar...");
 
     try {
         const baseUrl = await getApiUrl();
         
         // URL Dinâmica: Se tem ID, vai para a rota de edição, senão cadastro
-        const url = editandoId 
-            ? `${baseUrl}/admin/usuarios/${editandoId}` 
-            : `${baseUrl}/admin/cadastrar`;
+        const url = editandoId
+            ? `${baseUrl}/admin/usuarios/${editandoId}`
+            : `${baseUrl}/admin/usuarios`;
 
         const metodo = editandoId ? 'PUT' : 'POST';
 
-        // Montagem do Objeto (Igual ao que o SQL espera)
         const dadosParaEnviar = {
             nome,
             ra,
             email,
             tipo,
             id_turma: tipo === 'aluno' ? idTurma : null,
-            turmas_professor: tipo === 'professor' ? turmasProfessor : []
+            turmas_professor: [],
         };
+        if (!editandoId && idSolicitacaoAcesso) {
+            dadosParaEnviar.id_solicitacao_acesso = idSolicitacaoAcesso;
+        }
 
         // Só envia a senha se o usuário digitou algo
         if (senha && senha.trim() !== "") {
             dadosParaEnviar.senha = senha;
         }
-
-        console.log("Enviando dados para:", url, dadosParaEnviar);
 
         const response = await fetch(url, {
             method: metodo,
@@ -179,6 +188,42 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
     ]);
   };
 
+  const toggleUsuarioSelecionado = (id) => {
+    const uid = Number(id);
+    setUsuariosSelecionados((prev) =>
+      prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid],
+    );
+  };
+
+  const excluirUsuariosSelecionados = () => {
+    if (usuariosSelecionados.length === 0) {
+      return Alert.alert("Excluir", "Selecione ao menos um usuário.");
+    }
+    Alert.alert("Excluir em lote", `Remover ${usuariosSelecionados.length} usuário(s) selecionado(s)?`, [
+      { text: "Não" },
+      { text: "Sim", onPress: async () => {
+        try {
+          const baseUrl = await getApiUrl();
+          const resultados = await Promise.all(
+            usuariosSelecionados.map(async (id) => {
+              const res = await fetch(`${baseUrl}/admin/usuarios/${id}`, { method: 'DELETE' });
+              return res.json();
+            })
+          );
+          const falha = resultados.find((r) => !r.success);
+          if (falha) {
+            return Alert.alert("Falha", falha.message || "Algum usuário não pôde ser excluído.");
+          }
+          setUsuariosSelecionados([]);
+          await carregarDados();
+          Alert.alert("Sucesso", "Usuários selecionados excluídos.");
+        } catch {
+          Alert.alert("Erro", "Falha ao conectar com o servidor.");
+        }
+      }}
+    ]);
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -188,8 +233,34 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
       </View>
 
       <ScrollView ref={scrollRef} style={styles.content}>
+        <View style={styles.resumoGrid}>
+          {PERFIS.map((p) => (
+            <View key={p.key} style={[styles.resumoCard, { borderLeftColor: p.cor }]}>
+              <MaterialCommunityIcons name={p.icon} size={22} color={p.cor} />
+              <Text style={styles.resumoNumero}>{totaisPorPerfil[p.key] || 0}</Text>
+              <Text style={styles.resumoLabel}>{p.label}</Text>
+            </View>
+          ))}
+        </View>
+
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>{editandoId ? "Editar Usuário" : "Novo Cadastro"}</Text>
+          <View style={styles.cardHeader}>
+            <View>
+              <Text style={styles.cardEyebrow}>
+                {idSolicitacaoAcesso ? 'Aprovação de acesso' : editandoId ? 'Atualização cadastral' : 'Novo registro'}
+              </Text>
+              <Text style={styles.cardTitle}>{editandoId ? 'Editar usuário' : 'Cadastrar usuário'}</Text>
+            </View>
+            <View style={[styles.statusPill, editandoId ? styles.statusPillEdit : styles.statusPillNew]}>
+              <Text style={styles.statusPillText}>{editandoId ? 'Editando' : 'Cadastro'}</Text>
+            </View>
+          </View>
+          {!editandoId && idSolicitacaoAcesso ? (
+            <Text style={styles.avisoSolicitacao}>
+              Solicitação #{idSolicitacaoAcesso}: confira os dados, defina turma/vínculos e finalize o cadastro.
+            </Text>
+          ) : null}
+          <Text style={styles.stepTitle}>1. Dados de identificação</Text>
           <TextInput style={styles.input} placeholder="Nome Completo" value={nome} onChangeText={setNome} />
           <TextInput style={styles.input} placeholder="RA (Usuário)" value={ra} onChangeText={setRa} maxLength={9} keyboardType="numeric" />
           <TextInput 
@@ -215,6 +286,7 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
             />
           )}
 
+          <Text style={styles.stepTitle}>2. Perfil e vínculos</Text>
           <Text style={styles.label}>Tipo de Perfil:</Text>
           <View style={styles.pickerBox}>
             <Picker selectedValue={tipo} onValueChange={(v) => setTipo(v)}>
@@ -225,26 +297,21 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
           </View>
 
           {tipo === 'aluno' && (
+            <>
+            <Text style={styles.helperText}>Aluno precisa estar vinculado a uma turma.</Text>
             <View style={styles.pickerBox}>
               <Picker selectedValue={idTurma} onValueChange={(v) => setIdTurma(v)}>
                 <Picker.Item label="Selecione a turma..." value={null} />
                 {turmas.map(t => <Picker.Item key={t.id} label={`${t.nome_turma} (${t.periodo})`} value={t.id} />)}
               </Picker>
             </View>
+            </>
           )}
 
           {tipo === 'professor' && (
-            <View style={styles.multiSelectArea}>
-              {turmas.map(t => (
-                <TouchableOpacity 
-                  key={t.id} 
-                  style={[styles.chip, turmasProfessor.includes(t.id) && styles.chipActive]}
-                  onPress={() => toggleTurmaProfessor(t.id)}
-                >
-                  <Text style={{color: turmasProfessor.includes(t.id) ? '#FFF' : '#333', fontSize: 11}}>{t.nome_turma}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <Text style={styles.helperText}>
+              O vínculo do professor com cursos/semestres agora é definido em Gestão de Cursos.
+            </Text>
           )}
 
           <TouchableOpacity style={styles.btnSalvar} onPress={salvar}>
@@ -258,8 +325,20 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
           )}
         </View>
 
+        <View style={styles.listaHeader}>
+          <View>
+            <Text style={styles.listaTitulo}>Usuários cadastrados</Text>
+            <Text style={styles.listaSub}>{usuariosFiltrados.length} de {usuarios.length} registro(s)</Text>
+          </View>
+        </View>
+        {usuariosSelecionados.length > 0 ? (
+          <TouchableOpacity style={styles.btnExcluirLote} onPress={excluirUsuariosSelecionados}>
+            <MaterialCommunityIcons name="trash-can-outline" size={18} color="#FFF" />
+            <Text style={styles.btnExcluirLoteTxt}>Excluir {usuariosSelecionados.length} selecionado(s)</Text>
+          </TouchableOpacity>
+        ) : null}
+
         <View style={styles.buscaListaBlock}>
-          <Text style={styles.label}>Buscar na lista ({usuariosFiltrados.length} de {usuarios.length})</Text>
           <TextInput
             style={styles.inputBuscaLista}
             placeholder="Nome, RA, e-mail, tipo ou turma…"
@@ -277,20 +356,27 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
           usuariosFiltrados.length === 0 ? (
             <Text style={styles.semResultadosBusca}>Nenhum usuário corresponde à pesquisa.</Text>
           ) : null}
-          {['admin', 'professor', 'aluno'].map(tipoAtual => {
-            const listaFiltrada = usuariosFiltrados.filter(u => u.tipo === tipoAtual);
+          {PERFIS.map(perfil => {
+            const listaFiltrada = usuariosFiltrados.filter(u => u.tipo === perfil.key);
             if (listaFiltrada.length === 0) return null;
 
             return (
-              <View key={tipoAtual} style={{marginBottom: 20}}>
+              <View key={perfil.key} style={{marginBottom: 20}}>
                 <View style={styles.separadorContainer}>
-                  <Text style={styles.separadorTexto}>{tipoAtual.toUpperCase()}S</Text>
+                  <Text style={[styles.separadorTexto, { color: perfil.cor }]}>{perfil.label.toUpperCase()}</Text>
                   <View style={styles.linha} />
                 </View>
 
                 {listaFiltrada.map(u => (
-                  <View key={u.id} style={styles.itemLista}>
-                    <View style={[styles.avatar, {backgroundColor: u.tipo === 'admin' ? '#B22222' : u.tipo === 'professor' ? '#1A4371' : '#7DB643'}]}>
+                  <View key={u.id} style={[styles.itemLista, usuariosSelecionados.includes(Number(u.id)) && styles.itemListaSelecionado]}>
+                    <TouchableOpacity onPress={() => toggleUsuarioSelecionado(u.id)} style={{marginRight: 10}}>
+                      <MaterialCommunityIcons
+                        name={usuariosSelecionados.includes(Number(u.id)) ? "checkbox-marked" : "checkbox-blank-outline"}
+                        size={23}
+                        color={usuariosSelecionados.includes(Number(u.id)) ? "#B22222" : "#78909C"}
+                      />
+                    </TouchableOpacity>
+                    <View style={[styles.avatar, {backgroundColor: perfil.cor}]}>
                       <Text style={styles.avatarTxt}>{u.tipo[0].toUpperCase()}</Text>
                     </View>
                     <View style={{flex:1, marginLeft: 12}}>
@@ -324,8 +410,19 @@ const styles = StyleSheet.create({
   header: { backgroundColor: '#B22222', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   content: { flex: 1, padding: 15 },
-  card: { backgroundColor: '#FFF', padding: 20, borderRadius: 15, elevation: 3, marginBottom: 25 },
-  cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 15 },
+  resumoGrid: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  resumoCard: { flex: 1, backgroundColor: '#FFF', borderRadius: 14, padding: 12, borderLeftWidth: 4, elevation: 2 },
+  resumoNumero: { fontSize: 22, fontWeight: 'bold', color: '#263238', marginTop: 6 },
+  resumoLabel: { fontSize: 11, color: '#78909C', fontWeight: '700' },
+  card: { backgroundColor: '#FFF', padding: 20, borderRadius: 18, elevation: 3, marginBottom: 25 },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
+  cardEyebrow: { fontSize: 11, color: '#B22222', fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 },
+  cardTitle: { fontSize: 20, fontWeight: 'bold', color: '#263238', marginTop: 2 },
+  statusPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  statusPillNew: { backgroundColor: '#E8F5E9' },
+  statusPillEdit: { backgroundColor: '#E3F2FD' },
+  statusPillText: { color: '#263238', fontSize: 11, fontWeight: '800' },
+  stepTitle: { fontSize: 13, color: '#263238', fontWeight: '800', marginBottom: 10, marginTop: 4 },
   avisoSenhaPadrao: {
     fontSize: 13,
     color: '#555',
@@ -333,7 +430,16 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     paddingHorizontal: 4,
   },
+  avisoSolicitacao: {
+    fontSize: 13,
+    color: '#1A4371',
+    backgroundColor: '#E8F0FA',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
   label: { fontSize: 14, color: '#666', marginBottom: 5, fontWeight: 'bold' },
+  helperText: { color: '#78909C', fontSize: 12, marginBottom: 8 },
   input: { backgroundColor: '#F9F9F9', padding: 15, borderRadius: 10, marginBottom: 15, borderWidth: 1, borderColor: '#EEE' },
   pickerBox: { backgroundColor: '#F9F9F9', borderRadius: 10, borderWidth: 1, borderColor: '#EEE', marginBottom: 15 },
   btnSalvar: { backgroundColor: '#B22222', padding: 18, borderRadius: 10, alignItems: 'center' },
@@ -345,10 +451,16 @@ const styles = StyleSheet.create({
   separadorTexto: { fontSize: 14, fontWeight: 'bold', color: '#B22222', marginRight: 10 },
   linha: { flex: 1, height: 1, backgroundColor: '#B22222', opacity: 0.3 },
   itemLista: { backgroundColor: '#FFF', padding: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', marginBottom: 8, elevation: 1 },
+  itemListaSelecionado: { backgroundColor: '#FFF8F8', borderWidth: 1, borderColor: '#B22222' },
   avatar: { width: 35, height: 35, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
   avatarTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 12 },
   nomeUser: { fontSize: 15, fontWeight: 'bold', color: '#333' },
   raUser: { fontSize: 11, color: '#888' },
+  listaHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  listaTitulo: { color: '#263238', fontSize: 18, fontWeight: 'bold' },
+  listaSub: { color: '#78909C', fontSize: 12, marginTop: 2 },
+  btnExcluirLote: { backgroundColor: '#B22222', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  btnExcluirLoteTxt: { color: '#FFF', fontWeight: 'bold', marginLeft: 7 },
   buscaListaBlock: { marginBottom: 8 },
   inputBuscaLista: {
     backgroundColor: '#FFF',

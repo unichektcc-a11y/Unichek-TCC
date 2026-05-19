@@ -11,7 +11,16 @@ const {
     enviarEmailChamadoSenhaResolvido,
     enviarEmailAcessoUniCheckCriado,
 } = require('./emailService');
+const {
+    registrarAuditoria,
+    listarAuditoria,
+    resumoAuditoria,
+    contextoExecutor,
+} = require('./auditService');
+const dp = require('./dataProtection');
+const { registerAdminRoutes } = require('./adminRoutes');
 const { analisarGabaritoCapaDemo } = require('./omrDemo');
+const { aplicarFallbackIaNoPayloadOmr, extrairOpcoesIaDoRequest, omrAiHabilitado } = require('./omrAiService');
 const {
     montarHtmlCapaProva,
     montarHtmlProvaCompleta,
@@ -27,20 +36,40 @@ const TAMANHO_MAX_IMAGEM_BASE64 = 1_400_000;
 const SENHA_PADRAO = '1234';
 
 function emailsIguais(a, b) {
-    return (
-        String(a || '')
-            .trim()
-            .toLowerCase() ===
-        String(b || '')
-            .trim()
-            .toLowerCase()
-    );
+    return dp.emailsIguais(a, b);
 }
 
 function usuarioSemSenha(row) {
-    const u = { ...row };
-    delete u.senha;
-    return u;
+    return dp.usuarioSemSenha(row);
+}
+
+/** Login: busca por RA/tipo e valida senha (hash bcrypt ou legado em texto). */
+async function autenticarUsuarioPorRa(pool, ra, senha, tipo) {
+    const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
+    const colPrecisa = temPrecisa
+        ? 'precisa_alterar_senha'
+        : 'CAST(0 AS BIT) AS precisa_alterar_senha';
+    const result = await pool
+        .request()
+        .input('ra', sql.VarChar, ra)
+        .input('tipo', sql.VarChar, tipo)
+        .query(`
+            SELECT id, nome, ra, email, tipo, id_turma, senha, ${colPrecisa}
+            FROM Usuarios
+            WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)
+        `);
+    if (!result.recordset.length) return null;
+    const row = result.recordset[0];
+    const ok = await dp.verificarSenha(senha, row.senha);
+    if (!ok) return null;
+    const novoHash = await dp.hashSenhaSeNecessario(senha, row.senha);
+    if (novoHash) {
+        const sqlUp = temPrecisa
+            ? 'UPDATE Usuarios SET senha = @sn, precisa_alterar_senha = 0 WHERE id = @id'
+            : 'UPDATE Usuarios SET senha = @sn WHERE id = @id';
+        await pool.request().input('id', sql.Int, row.id).input('sn', sql.VarChar, novoHash).query(sqlUp);
+    }
+    return row;
 }
 
 let _cacheColPrecisaAlterarSenha = null;
@@ -80,6 +109,49 @@ async function solicitacoesSenhaTemFluxoEmail(pool) {
         _cacheRecuperacaoSenhaCompleta = false;
     }
     return _cacheRecuperacaoSenhaCompleta;
+}
+
+async function queryOpcionalAdmin(request, query) {
+    try {
+        return await request.query(query);
+    } catch (e) {
+        if (/invalid object name|invalid column name/i.test(e.message || '')) return null;
+        throw e;
+    }
+}
+
+async function limparDependenciasTurmasAdmin(transaction, idsTurma) {
+    const ids = [...new Set((idsTurma || []).map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0))];
+    if (!ids.length) return;
+    const idsSql = ids.join(',');
+    const req = () => new sql.Request(transaction);
+    await queryOpcionalAdmin(req(), `UPDATE dbo.Usuarios SET id_turma = NULL WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Professor_Turmas WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Materia_Turmas WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Grade_Curricular_Conteudos WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Grade_Curricular_Config WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Turma_Materiais WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(
+        req(),
+        `DELETE FROM dbo.Correcoes_Prova_Omr
+         WHERE id_turma IN (${idsSql})
+            OR id_prova IN (SELECT id FROM dbo.Provas WHERE id_turma IN (${idsSql}))`,
+    );
+    await queryOpcionalAdmin(
+        req(),
+        `DELETE aar
+         FROM dbo.Agenda_Atividade_Respostas aar
+         INNER JOIN dbo.Agenda_Eventos e ON e.id = aar.id_evento
+         WHERE e.id_turma IN (${idsSql})
+            OR e.id_prova IN (SELECT id FROM dbo.Provas WHERE id_turma IN (${idsSql}))`,
+    );
+    await queryOpcionalAdmin(
+        req(),
+        `DELETE FROM dbo.Agenda_Eventos
+         WHERE id_turma IN (${idsSql})
+            OR id_prova IN (SELECT id FROM dbo.Provas WHERE id_turma IN (${idsSql}))`,
+    );
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Provas WHERE id_turma IN (${idsSql})`);
 }
 
 const _colunaImagemCache = new Map();
@@ -253,6 +325,117 @@ function extrairExtrasRevisaoProfessor(req) {
     return { imagem_pdf_meio: imgMeio, imagens_por_ordem: porOrdemLimpo };
 }
 
+/** Revisão manual enviada pelo professor ao registrar correção (JSON ou campo em `extras`). */
+function extrairRevisaoManualProfessor(req) {
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    let raw = b.revisao_manual;
+    if (raw == null && b.extras != null) {
+        try {
+            const j = typeof b.extras === 'string' ? JSON.parse(b.extras) : b.extras;
+            if (j && typeof j === 'object' && j.revisao_manual) raw = j.revisao_manual;
+        } catch {
+            /* ignore */
+        }
+    }
+    if (typeof raw === 'string') {
+        try {
+            raw = JSON.parse(raw);
+        } catch {
+            raw = null;
+        }
+    }
+    if (!raw || typeof raw !== 'object') return null;
+    const leituras = raw.leituras;
+    let nz = raw.nota_zero_dez;
+    if (nz !== undefined && nz !== null && nz !== '') {
+        nz = Number(nz);
+        nz = Number.isFinite(nz) ? Math.round(Math.min(10, Math.max(0, nz)) * 100) / 100 : null;
+    } else {
+        nz = null;
+    }
+    const mapa = {};
+    if (Array.isArray(leituras)) {
+        leituras.forEach((le, i) => {
+            const ord = i + 1;
+            const ch = String(le ?? '?')
+                .trim()
+                .toUpperCase()
+                .charAt(0);
+            mapa[ord] = LETRAS_QUESTAO.includes(ch) ? ch : '?';
+        });
+    } else if (leituras && typeof leituras === 'object') {
+        for (const [k, v] of Object.entries(leituras)) {
+            const ord = parseInt(k, 10);
+            if (!Number.isFinite(ord) || ord < 1 || ord > 200) continue;
+            const ch = String(v ?? '?')
+                .trim()
+                .toUpperCase()
+                .charAt(0);
+            mapa[ord] = LETRAS_QUESTAO.includes(ch) ? ch : '?';
+        }
+    }
+    if (!Object.keys(mapa).length && nz == null) return null;
+    return { leituras: mapa, nota_zero_dez: nz };
+}
+
+/** Aplica leituras/nota definidas pelo professor sobre o payload OMR antes de gravar. */
+function aplicarRevisaoManualNoPayload(payload, revisao) {
+    if (!revisao || !payload || !Array.isArray(payload.questoes) || !payload.questoes.length) {
+        return payload;
+    }
+    const questoes = payload.questoes.map((q) => {
+        const ord = Number(q.ordem);
+        const override = revisao.leituras[ord] ?? revisao.leituras[String(ord)];
+        if (override === undefined) return { ...q };
+        const leitura = override === '?' ? '?' : String(override).toUpperCase().charAt(0);
+        const leituraValida = leitura !== '?' && LETRAS_QUESTAO.includes(leitura);
+        const gab = String(q.gabarito || '').toUpperCase().charAt(0);
+        const acertou = leituraValida && leitura === gab;
+        return {
+            ...q,
+            leitura,
+            certeza: true,
+            acertou,
+            alerta_multi_marca: false,
+            revisao_manual: true,
+        };
+    });
+    const n = questoes.length;
+    let acertos = questoes.filter((q) => q.acertou).length;
+    let notaZeroDez =
+        revisao.nota_zero_dez != null
+            ? revisao.nota_zero_dez
+            : n > 0
+              ? Math.round((acertos / n) * 1000) / 100
+              : 0;
+    if (revisao.nota_zero_dez == null) {
+        acertos = questoes.filter((q) => q.acertou).length;
+    }
+    const confiaveis = questoes.filter((q) => q.leitura && q.leitura !== '?');
+    const totalConfiaveis = confiaveis.length;
+    const acertosConfiaveis = confiaveis.filter((q) => q.acertou).length;
+    const notaConfiavelZeroDez =
+        totalConfiaveis > 0 ? Math.round((acertosConfiaveis / totalConfiaveis) * 1000) / 100 : notaZeroDez;
+    const semLeitura = questoes.filter((q) => q.leitura === '?').length;
+    return {
+        ...payload,
+        questoes,
+        acertos,
+        nota_zero_dez: notaZeroDez,
+        nota_confiavel_zero_dez: revisao.nota_zero_dez != null ? revisao.nota_zero_dez : notaConfiavelZeroDez,
+        total_leituras_confiaveis: totalConfiaveis,
+        acertos_leituras_confiaveis: acertosConfiaveis,
+        questoes_sem_marca_detectada: semLeitura,
+        questoes_multi_marca: 0,
+        revisao_manual_aplicada: true,
+        mensagem:
+            'Correção registrada com revisão manual do professor. ' +
+            (revisao.nota_zero_dez != null
+                ? `Nota final: ${notaZeroDez}/10.`
+                : `${acertos}/${n} acerto(s) após ajuste manual — nota ${notaZeroDez}/10.`),
+    };
+}
+
 /** PDF, Office, texto e imagens — materiais publicados por turma. */
 const MIME_MATERIAL_PERMITIDO = new Set([
     'application/pdf',
@@ -424,7 +607,7 @@ function normalizarGabaritoChar(v) {
  * Lê a foto da capa OMR, compara com o gabarito cadastrado e devolve o mesmo JSON da rota `/omr-teste`.
  * @returns {Promise<{ erro: { status: number, json: object } } | { ok: true, id_turma: number|null, body: object }>}
  */
-async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, idProva) {
+async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, idProva, optsIa = {}) {
     const cab = await pool.request().input('pid', sql.Int, idProfessor).input('idp', sql.Int, idProva).query(`
         SELECT p.id, p.id_turma FROM Provas p WHERE p.id = @idp AND p.id_professor = @pid
     `);
@@ -518,7 +701,74 @@ async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, id
                   ? `${avisoUso} Nota confiável só sobre ${totalConfiaveis}/${n} questão(ões) com leitura segura (${acertosConfiaveis} acerto(s) nesse subconjunto).`
                   : `${avisoUso} Todas as ${n} questões com leitura confiável: ${acertosConfiaveis} acerto(s). Nota (0–10) sobre leituras confiáveis: ${notaConfiavelZeroDez}.`,
     };
-    return { ok: true, id_turma: idTurmaProva, body };
+    const bodyComIa = await aplicarFallbackIaNoPayloadOmr(body, imageBuffer, {
+        usar_ia: optsIa.usar_ia,
+        forcar: optsIa.forcar,
+        previewDataUrl: capa.omr_preview?.retificado?.imagem || capa.omr_preview?.entrada?.imagem || null,
+    });
+    if (!omrAiHabilitado()) {
+        bodyComIa.leitura_ia_disponivel = false;
+    }
+    return { ok: true, id_turma: idTurmaProva, body: bodyComIa };
+}
+
+/** Mesmo dia civil (fuso do servidor Node / SQL GETDATE). */
+function dataCorrecaoPermiteSubstituicaoHoje(dataCorrecao) {
+    if (!dataCorrecao) return false;
+    const dt = dataCorrecao instanceof Date ? dataCorrecao : new Date(dataCorrecao);
+    if (Number.isNaN(dt.getTime())) return false;
+    const hoje = new Date();
+    return (
+        dt.getFullYear() === hoje.getFullYear() &&
+        dt.getMonth() === hoje.getMonth() &&
+        dt.getDate() === hoje.getDate()
+    );
+}
+
+function formatarDataBrCurta(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return '—';
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+}
+
+class CorrecaoSubstituicaoBloqueadaError extends Error {
+    constructor(dataCorrecao) {
+        super('CORRECAO_SUBSTITUICAO_BLOQUEADA');
+        this.name = 'CorrecaoSubstituicaoBloqueadaError';
+        this.codigo = 'correcao_fora_do_prazo';
+        this.data_correcao = dataCorrecao;
+    }
+}
+
+/** @returns {Promise<{ existe: boolean, id?: number, criado_em?: Date, pode_substituir_hoje: boolean, nota_zero_dez?: number }>} */
+async function obterStatusCorrecaoOmrAluno(pool, idProva, idAluno) {
+    const r = await pool
+        .request()
+        .input('idp', sql.Int, idProva)
+        .input('ida', sql.Int, idAluno)
+        .query(`
+            SELECT id,
+                   COALESCE(criado_em, atualizado_em) AS data_correcao,
+                   CAST(nota_zero_dez AS FLOAT) AS nota_zero_dez
+            FROM dbo.Correcoes_Prova_Omr
+            WHERE id_prova = @idp AND id_aluno = @ida
+        `);
+    if (!r.recordset.length) {
+        return { existe: false, pode_substituir_hoje: true };
+    }
+    const row = r.recordset[0];
+    const dataCorr = row.data_correcao;
+    return {
+        existe: true,
+        id: Number(row.id),
+        criado_em: dataCorr,
+        data_correcao: dataCorr,
+        pode_substituir_hoje: dataCorrecaoPermiteSubstituicaoHoje(dataCorr),
+        nota_zero_dez: row.nota_zero_dez != null ? Number(row.nota_zero_dez) : null,
+    };
 }
 
 async function gravarOuAtualizarCorrecaoOmr(pool, dados) {
@@ -540,13 +790,16 @@ async function gravarOuAtualizarCorrecaoOmr(pool, dados) {
         .request()
         .input('idp', sql.Int, id_prova)
         .input('ida', sql.Int, id_aluno)
-        .query('SELECT id FROM dbo.Correcoes_Prova_Omr WHERE id_prova = @idp AND id_aluno = @ida');
+        .query(`
+            SELECT id, COALESCE(criado_em, atualizado_em) AS data_correcao
+            FROM dbo.Correcoes_Prova_Omr
+            WHERE id_prova = @idp AND id_aluno = @ida
+        `);
 
     const nfcIn =
         nota_confiavel_zero_dez === null || nota_confiavel_zero_dez === undefined ? null : nota_confiavel_zero_dez;
 
-    if (ex.recordset.length) {
-        const idCor = Number(ex.recordset[0].id);
+    const runUpdate = async (idCor) => {
         await pool
             .request()
             .input('idc', sql.Int, idCor)
@@ -573,23 +826,34 @@ async function gravarOuAtualizarCorrecaoOmr(pool, dados) {
               atualizado_em = GETDATE()
             WHERE id = @idc
         `);
-        return idCor;
+        return { id: idCor, substituido: true };
+    };
+
+    if (ex.recordset.length) {
+        const rowEx = ex.recordset[0];
+        const dataCorr = rowEx.data_correcao;
+        if (!dataCorrecaoPermiteSubstituicaoHoje(dataCorr)) {
+            throw new CorrecaoSubstituicaoBloqueadaError(dataCorr);
+        }
+        const idCor = Number(rowEx.id);
+        return runUpdate(idCor);
     }
 
-    const ins = await pool
-        .request()
-        .input('idp', sql.Int, id_prova)
-        .input('ida', sql.Int, id_aluno)
-        .input('idprof', sql.Int, id_professor)
-        .input('tid', sql.Int, id_turma)
-        .input('nz', sql.Decimal(5, 2), nota_zero_dez)
-        .input('nfc', sql.Decimal(5, 2), nfcIn)
-        .input('tq', sql.Int, total_questoes)
-        .input('at', sql.Int, acertos_total)
-        .input('tlc', sql.Int, total_leituras_confiaveis ?? 0)
-        .input('dj', sql.NVarChar(sql.MAX), detalhes_json)
-        .input('foto', sql.NVarChar(sql.MAX), foto_omr_imagem ?? null)
-        .query(`
+    try {
+        const ins = await pool
+            .request()
+            .input('idp', sql.Int, id_prova)
+            .input('ida', sql.Int, id_aluno)
+            .input('idprof', sql.Int, id_professor)
+            .input('tid', sql.Int, id_turma)
+            .input('nz', sql.Decimal(5, 2), nota_zero_dez)
+            .input('nfc', sql.Decimal(5, 2), nfcIn)
+            .input('tq', sql.Int, total_questoes)
+            .input('at', sql.Int, acertos_total)
+            .input('tlc', sql.Int, total_leituras_confiaveis ?? 0)
+            .input('dj', sql.NVarChar(sql.MAX), detalhes_json)
+            .input('foto', sql.NVarChar(sql.MAX), foto_omr_imagem ?? null)
+            .query(`
         INSERT INTO dbo.Correcoes_Prova_Omr (
           id_prova, id_aluno, id_professor, id_turma, nota_zero_dez, nota_confiavel_zero_dez,
           total_questoes, acertos_total, total_leituras_confiaveis, detalhes_json, foto_omr_imagem
@@ -597,7 +861,31 @@ async function gravarOuAtualizarCorrecaoOmr(pool, dados) {
         OUTPUT INSERTED.id AS id
         VALUES (@idp, @ida, @idprof, @tid, @nz, @nfc, @tq, @at, @tlc, @dj, @foto)
     `);
-    return Number(ins.recordset[0]?.id) || null;
+        const idNovo = Number(ins.recordset[0]?.id) || null;
+        return { id: idNovo, substituido: false };
+    } catch (eIns) {
+        const msg = String(eIns.message || '');
+        const dup =
+            /unique|duplicate|UX_Correcoes_Prova_Omr|2627|2601/i.test(msg) ||
+            Number(eIns.number) === 2627 ||
+            Number(eIns.number) === 2601;
+        if (!dup) throw eIns;
+        const ex2 = await pool
+            .request()
+            .input('idp', sql.Int, id_prova)
+            .input('ida', sql.Int, id_aluno)
+            .query(`
+                SELECT id, COALESCE(criado_em, atualizado_em) AS data_correcao
+                FROM dbo.Correcoes_Prova_Omr
+                WHERE id_prova = @idp AND id_aluno = @ida
+            `);
+        if (!ex2.recordset.length) throw eIns;
+        const dataCorr2 = ex2.recordset[0].data_correcao;
+        if (!dataCorrecaoPermiteSubstituicaoHoje(dataCorr2)) {
+            throw new CorrecaoSubstituicaoBloqueadaError(dataCorr2);
+        }
+        return runUpdate(Number(ex2.recordset[0].id));
+    }
 }
 
 function serializarProvaCab(row) {
@@ -639,6 +927,15 @@ function serializarQuestoesProvaLista(rows) {
 //           ROTAS DE TURMAS
 // ==========================================
 
+function nomeCursoComTurno(nomeCurso, turno) {
+    const base = String(nomeCurso || '')
+        .trim()
+        .replace(/\s*\([^)]*\)\s*$/g, '')
+        .trim();
+    const t = String(turno || '').trim();
+    return t ? `${base} (${t})` : base;
+}
+
 app.get('/admin/turmas', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
@@ -649,29 +946,43 @@ app.get('/admin/turmas', async (req, res) => {
 
 app.post('/admin/turmas', async (req, res) => {
     const { nome_turma, periodo, semestres } = req.body;
+    const unidadeRaw = String(req.body?.unidade_periodo || req.body?.tipo_divisao || 'semestre').toLowerCase();
+    const rotuloUnidade = unidadeRaw === 'bimestre' ? 'Bimestre' : 'Semestre';
     try {
         let pool = await sql.connect(dbConfig);
         const total = parseInt(semestres) || 1;
+        const nomeBaseComTurno = nomeCursoComTurno(nome_turma, periodo);
         for (let i = 1; i <= total; i++) {
-            const nomeFinal = total > 1 ? `${nome_turma} - ${i}° Período` : nome_turma;
+            const nomeFinal = total > 1 ? `${nomeBaseComTurno} - ${i}° ${rotuloUnidade}` : nomeBaseComTurno;
             await pool.request()
                 .input('nome', sql.VarChar, nomeFinal)
                 .input('periodo', sql.VarChar, periodo)
                 .query("INSERT INTO Turmas (nome_turma, periodo) VALUES (@nome, @periodo)");
         }
-        res.json({ success: true, message: "Turmas geradas com sucesso!" });
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'criacao',
+            descricao: `Curso criado: ${nome_turma} (${periodo}, ${total} ${rotuloUnidade.toLowerCase()}(s))`,
+            entidade_tipo: 'turma',
+            detalhes: { nome_turma, periodo, semestres: total, unidade_periodo: unidadeRaw === 'bimestre' ? 'bimestre' : 'semestre' },
+            ...contextoExecutor(req),
+        });
+        res.json({ success: true, message: "Curso gerado com sucesso!" });
     } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
 app.put('/admin/turmas/GRUPO/editar', async (req, res) => {
-    const { nomeAntigo, nome_turma, semestres, periodo, periodoAntigo } = req.body; 
+    const { nomeAntigo, nome_turma, semestres, periodo, periodoAntigo } = req.body;
+    const unidadeRaw = String(req.body?.unidade_periodo || req.body?.tipo_divisao || 'semestre').toLowerCase();
+    const rotuloUnidade = unidadeRaw === 'bimestre' ? 'Bimestre' : 'Semestre';
     try {
         let pool = await sql.connect(dbConfig);
+        const nomeBaseComTurno = nomeCursoComTurno(nome_turma, periodo);
         
         await pool.request()
             .input('antigoBusca', sql.VarChar, `${nomeAntigo}%`)
             .input('antigoPuro', sql.VarChar, nomeAntigo)
-            .input('novoNome', sql.VarChar, nome_turma)
+            .input('novoNome', sql.VarChar, nomeBaseComTurno)
             .input('novoPer', sql.VarChar, periodo)
             .input('velhoPer', sql.VarChar, periodoAntigo || periodo) 
             .query(`
@@ -682,16 +993,23 @@ app.put('/admin/turmas/GRUPO/editar', async (req, res) => {
             `);
 
         const atuais = await pool.request()
-            .input('base', sql.VarChar, `${nome_turma}%`)
+            .input('base', sql.VarChar, `${nomeBaseComTurno}%`)
             .input('per', sql.VarChar, periodo)
             .query("SELECT id FROM Turmas WHERE nome_turma LIKE @base AND periodo = @per ORDER BY id ASC");
 
         const qtdAtual = atuais.recordset.length;
         const novaQtd = parseInt(semestres);
+        const manter = Math.min(qtdAtual, novaQtd);
+        for (let i = 0; i < manter; i++) {
+            await pool.request()
+                .input('id', sql.Int, atuais.recordset[i].id)
+                .input('nome', sql.VarChar, `${nomeBaseComTurno} - ${i + 1}° ${rotuloUnidade}`)
+                .query("UPDATE Turmas SET nome_turma = @nome WHERE id = @id");
+        }
 
         if (novaQtd > qtdAtual) {
             for (let i = qtdAtual + 1; i <= novaQtd; i++) {
-                const nomeComPeriodo = `${nome_turma} - ${i}° Período`;
+                const nomeComPeriodo = `${nomeBaseComTurno} - ${i}° ${rotuloUnidade}`;
                 await pool.request()
                     .input('n', sql.VarChar, nomeComPeriodo)
                     .input('p', sql.VarChar, periodo)
@@ -700,12 +1018,27 @@ app.put('/admin/turmas/GRUPO/editar', async (req, res) => {
         } else if (novaQtd < qtdAtual) {
             const IDsParaRemover = atuais.recordset.slice(novaQtd).map(t => t.id);
             if (IDsParaRemover.length > 0) {
-                await pool.request().query(`UPDATE Usuarios SET id_turma = NULL WHERE id_turma IN (${IDsParaRemover.join(',')})`);
-                await pool.request().query(`DELETE FROM Professor_Turmas WHERE id_turma IN (${IDsParaRemover.join(',')})`);
-                await pool.request().query(`DELETE FROM Turmas WHERE id IN (${IDsParaRemover.join(',')})`);
+                const transaction = new sql.Transaction(pool);
+                await transaction.begin();
+                try {
+                    await limparDependenciasTurmasAdmin(transaction, IDsParaRemover);
+                    await new sql.Request(transaction).query(`DELETE FROM Turmas WHERE id IN (${IDsParaRemover.join(',')})`);
+                    await transaction.commit();
+                } catch (e) {
+                    await transaction.rollback();
+                    throw e;
+                }
             }
         }
-        res.json({ success: true, message: "Grupo de turmas atualizado com sucesso!" });
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'atualizacao',
+            descricao: `Curso editado: ${nome_turma} (${periodo})`,
+            entidade_tipo: 'turma',
+            detalhes: { nomeAntigo, semestres, unidade_periodo: unidadeRaw === 'bimestre' ? 'bimestre' : 'semestre' },
+            ...contextoExecutor(req),
+        });
+        res.json({ success: true, message: "Curso atualizado com sucesso!" });
     } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
@@ -713,27 +1046,32 @@ app.post('/admin/turmas/GRUPO/deletar', async (req, res) => {
     const { nomeBase, periodo } = req.body; 
     try {
         let pool = await sql.connect(dbConfig);
-        await pool.request()
+        const alvo = await pool.request()
             .input('base', sql.VarChar, `${nomeBase}%`)
             .input('per', sql.VarChar, periodo)
-            .query(`
-                UPDATE Usuarios SET id_turma = NULL 
-                WHERE id_turma IN (SELECT id FROM Turmas WHERE nome_turma LIKE @base AND periodo = @per)
-            `);
-
-        await pool.request()
-            .input('base', sql.VarChar, `${nomeBase}%`)
-            .input('per', sql.VarChar, periodo)
-            .query(`
-                DELETE FROM Professor_Turmas 
-                WHERE id_turma IN (SELECT id FROM Turmas WHERE nome_turma LIKE @base AND periodo = @per)
-            `);
-
-        await pool.request()
-            .input('base', sql.VarChar, `${nomeBase}%`)
-            .input('per', sql.VarChar, periodo)
-            .query("DELETE FROM Turmas WHERE nome_turma LIKE @base AND periodo = @per");
+            .query("SELECT id FROM Turmas WHERE nome_turma LIKE @base AND periodo = @per");
+        const ids = (alvo.recordset || []).map((r) => r.id);
+        const transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            await limparDependenciasTurmasAdmin(transaction, ids);
+            if (ids.length) {
+                await new sql.Request(transaction).query(`DELETE FROM Turmas WHERE id IN (${ids.map((x) => parseInt(x, 10)).join(',')})`);
+            }
+            await transaction.commit();
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
         
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'exclusao',
+            descricao: `Grupo de turmas removido: ${nomeBase} (${periodo})`,
+            entidade_tipo: 'turma',
+            detalhes: { nomeBase, periodo },
+            ...contextoExecutor(req),
+        });
         res.json({ success: true, message: "Classe removida com sucesso!" });
     } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
@@ -748,6 +1086,15 @@ app.put('/admin/turmas/:id', async (req, res) => {
             .input('nome', sql.VarChar, nome_turma)
             .input('periodo', sql.VarChar, periodo)
             .query("UPDATE Turmas SET nome_turma = @nome, periodo = @periodo WHERE id = @id");
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'atualizacao',
+            descricao: `Turma atualizada: ${nome_turma} (id ${id})`,
+            entidade_tipo: 'turma',
+            entidade_id: Number(id),
+            detalhes: { periodo },
+            ...contextoExecutor(req),
+        });
         res.json({ success: true });
     } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
@@ -756,9 +1103,25 @@ app.delete('/admin/turmas/:id', async (req, res) => {
     const { id } = req.params;
     try {
         let pool = await sql.connect(dbConfig);
-        await pool.request().input('id', sql.Int, id).query("UPDATE Usuarios SET id_turma = NULL WHERE id_turma = @id");
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Professor_Turmas WHERE id_turma = @id");
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Turmas WHERE id = @id");
+        const tid = parseInt(id, 10);
+        const transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            await limparDependenciasTurmasAdmin(transaction, [tid]);
+            await new sql.Request(transaction).input('id', sql.Int, tid).query("DELETE FROM Turmas WHERE id = @id");
+            await transaction.commit();
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'exclusao',
+            descricao: `Turma removida (id ${id})`,
+            entidade_tipo: 'turma',
+            entidade_id: Number(id),
+            ...contextoExecutor(req),
+        });
         res.json({ success: true });
     } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
@@ -787,13 +1150,17 @@ app.get('/admin/turmas/:id/elenco-alunos-edicao', async (req, res) => {
             WHERE LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = N'aluno'
             ORDER BY nesta_turma DESC, u.nome ASC
         `);
-        res.json({
-            success: true,
-            turma: cab.recordset[0],
-            lista: (r.recordset || []).map((row) => ({
+        const lista = dp.ordenarPorCampo(
+            dp.mapListaPii(r.recordset || []).map((row) => ({
                 ...row,
                 nesta_turma: Boolean(row.nesta_turma),
             })),
+            'nome',
+        );
+        res.json({
+            success: true,
+            turma: cab.recordset[0],
+            lista,
         });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -861,55 +1228,97 @@ app.put('/admin/turmas/:id/membros-alunos', async (req, res) => {
     }
 });
 
+app.get('/admin/turmas/:id/elenco-professores-edicao', async (req, res) => {
+    const tid = parseInt(req.params.id, 10);
+    if (Number.isNaN(tid)) {
+        return res.status(400).json({ success: false, message: 'ID de turma inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const cab = await pool.request().input('tid', sql.Int, tid).query('SELECT id, nome_turma, periodo FROM Turmas WHERE id = @tid');
+        if (!cab.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Turma não encontrada.' });
+        }
+        const r = await pool.request().input('tid', sql.Int, tid).query(`
+            SELECT 
+                u.id, u.nome, u.ra, u.email,
+                CAST(CASE WHEN pt.id_usuario IS NULL THEN 0 ELSE 1 END AS BIT) AS nesta_turma
+            FROM Usuarios u
+            LEFT JOIN Professor_Turmas pt ON pt.id_usuario = u.id AND pt.id_turma = @tid
+            WHERE LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = N'professor'
+            ORDER BY nesta_turma DESC, u.nome ASC
+        `);
+        const lista = dp.ordenarPorCampo(
+            dp.mapListaPii(r.recordset || []).map((row) => ({
+                ...row,
+                nesta_turma: Boolean(row.nesta_turma),
+            })),
+            'nome',
+        );
+        res.json({ success: true, turma: cab.recordset[0], lista });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.put('/admin/turmas/:id/membros-professores', async (req, res) => {
+    const tid = parseInt(req.params.id, 10);
+    const raw = req.body?.ids;
+    if (Number.isNaN(tid)) {
+        return res.status(400).json({ success: false, message: 'ID de turma inválido.' });
+    }
+    const ids = Array.isArray(raw)
+        ? [...new Set(raw.map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0))]
+        : [];
+    try {
+        const pool = await sql.connect(dbConfig);
+        const cab = await pool.request().input('tid', sql.Int, tid).query('SELECT id FROM Turmas WHERE id = @tid');
+        if (!cab.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Turma não encontrada.' });
+        }
+
+        const transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            await new sql.Request(transaction)
+                .input('tid', sql.Int, tid)
+                .query('DELETE FROM Professor_Turmas WHERE id_turma = @tid');
+
+            if (ids.length > 0) {
+                const idsStr = ids.join(',');
+                const ver = await new sql.Request(transaction).query(`
+                    SELECT COUNT(*) AS n FROM Usuarios 
+                    WHERE id IN (${idsStr}) AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = N'professor'
+                `);
+                const nOk = Number(ver.recordset[0]?.n) || 0;
+                if (nOk !== ids.length) {
+                    await transaction.rollback();
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Um ou mais IDs não correspondem a usuários do tipo professor.',
+                    });
+                }
+                for (const idProf of ids) {
+                    await new sql.Request(transaction)
+                        .input('tid', sql.Int, tid)
+                        .input('pid', sql.Int, idProf)
+                        .query('INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@pid, @tid)');
+                }
+            }
+            await transaction.commit();
+        } catch (e) {
+            await transaction.rollback().catch(() => {});
+            throw e;
+        }
+        res.json({ success: true, message: 'Professores deste curso atualizados.', total_vinculados: ids.length });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 // ==========================================
 //           ROTAS DE USUÁRIOS
 // ==========================================
-
-app.get('/admin/usuarios', async (req, res) => {
-    try {
-        let pool = await sql.connect(dbConfig);
-        const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-        const colPrecisa = temPrecisa ? 'u.precisa_alterar_senha' : 'CAST(0 AS BIT) AS precisa_alterar_senha';
-        let result = await pool.request().query(`
-            SELECT 
-                u.id, u.nome, u.ra, u.email, u.tipo, u.id_turma,
-                ${colPrecisa},
-                t.nome_turma as nome_turma_aluno, 
-                t.periodo as turno_aluno
-            FROM Usuarios u 
-            LEFT JOIN Turmas t ON u.id_turma = t.id
-            ORDER BY u.tipo ASC, u.nome ASC
-        `);
-
-        let listaRaw = result.recordset;
-
-        const listaProcessada = await Promise.all(listaRaw.map(async (u) => {
-            if (u.tipo === 'professor') {
-                let resTurmas = await pool.request()
-                    .input('userId', sql.Int, u.id)
-                    .query("SELECT id_turma FROM Professor_Turmas WHERE id_usuario = @userId");
-                
-                const ids = resTurmas.recordset.map(r => r.id_turma);
-                return {
-                    ...u,
-                    turmas_ids: ids,
-                    nome_turma: ids.length > 0 ? `Gestor de ${ids.length} turmas` : 'Sem Turmas',
-                    turno_usuario: '-',
-                    precisa_alterar_senha: Boolean(u.precisa_alterar_senha),
-                };
-            } else {
-                return {
-                    ...u,
-                    turmas_ids: [],
-                    nome_turma: u.nome_turma_aluno || 'Sem Vínculo',
-                    turno_usuario: u.turno_aluno || '-',
-                    precisa_alterar_senha: Boolean(u.precisa_alterar_senha),
-                };
-            }
-        }));
-        res.json({ success: true, lista: listaProcessada });
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
-});
 
 /** Contadores rápidos para o painel do administrador no app (visão geral). */
 app.get('/admin/dashboard-resumo', async (req, res) => {
@@ -983,6 +1392,30 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
         const totalUsuarios =
             usuariosPorTipo.admin + usuariosPorTipo.professor + usuariosPorTipo.aluno + usuariosPorTipo.outros;
 
+        let totalProvas = 0;
+        let totalMateriaisTurma = 0;
+        let totalCorrecoes = 0;
+        try {
+            const pr = await pool.request().query('SELECT COUNT(*) AS n FROM dbo.Provas');
+            totalProvas = Number(pr.recordset[0]?.n) || 0;
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+        try {
+            const mt = await pool.request().query('SELECT COUNT(*) AS n FROM dbo.Turma_Materiais');
+            totalMateriaisTurma = Number(mt.recordset[0]?.n) || 0;
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+        try {
+            const co = await pool.request().query('SELECT COUNT(*) AS n FROM dbo.Correcoes_Prova_Omr');
+            totalCorrecoes = Number(co.recordset[0]?.n) || 0;
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        const auditResumo = await resumoAuditoria(pool);
+
         res.json({
             success: true,
             resumo: {
@@ -995,6 +1428,10 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
                 solicitacoes_acesso_pendentes: pendAcesso,
                 solicitacoes_senha_pendentes: pendSenha,
                 vinculos_professor_turma: totalProfVinculos,
+                total_provas: totalProvas,
+                total_materiais_turma: totalMateriaisTurma,
+                total_correcoes_omr: totalCorrecoes,
+                auditoria: auditResumo,
             },
         });
     } catch (err) {
@@ -1002,161 +1439,25 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
     }
 });
 
-app.post('/admin/cadastrar', async (req, res) => {
-    const { nome, ra, email, tipo, id_turma, turmas_professor } = req.body;
-
+/** Logs de auditoria — cadastros, alterações e processos do app. */
+app.get('/admin/auditoria-logs', async (req, res) => {
     try {
-        let pool = await sql.connect(dbConfig);
-        let transaction = new sql.Transaction(pool);
-        await transaction.begin();
-
-        try {
-            const request = new sql.Request(transaction);
-
-            const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-            const sqlInsert = temPrecisa
-                ? 'INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma, precisa_alterar_senha) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma, 1)'
-                : 'INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma)';
-
-            let result = await request
-                .input('nome', sql.VarChar, nome)
-                .input('ra', sql.VarChar, ra)
-                .input('email', sql.VarChar, email || null)
-                .input('senha', sql.VarChar, SENHA_PADRAO)
-                .input('tipo', sql.VarChar, tipo)
-                .input('id_turma', sql.Int, tipo === 'aluno' ? id_turma : null)
-                .query(sqlInsert);
-            
-            const userId = result.recordset[0].id;
-
-            // 2. DELETA A SOLICITAÇÃO (Para sumir da lista amarela)
-            await new sql.Request(transaction)
-                .input('ra_solicita', sql.VarChar, ra)
-                .query("DELETE FROM SolicitacoesAcesso WHERE ra = @ra_solicita");
-
-            // 3. Vínculo de professores (opcional)
-            if (tipo === 'professor' && Array.isArray(turmas_professor)) {
-                for (let tId of turmas_professor) {
-                    await new sql.Request(transaction)
-                        .input('u', sql.Int, userId)
-                        .input('t', sql.Int, tId)
-                        .query("INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@u, @t)");
-                }
-            }
-
-            await transaction.commit();
-
-            if (email && String(email).trim()) {
-                void enviarEmailAcessoUniCheckCriado({
-                    para: String(email).trim(),
-                    nome,
-                    ra,
-                    tipo,
-                    senhaPadrao: SENHA_PADRAO,
-                }).then((r) => {
-                    if (!r.ok && !r.skipped) console.warn('[UniCheck mail] Aviso cadastro novo usuário:', r.error);
-                });
-            }
-
-            res.json({ success: true });
-
-        } catch (e) {
-            await transaction.rollback();
-            throw e;
+        const pool = await sql.connect(dbConfig);
+        const categoria = req.query.categoria || null;
+        const limite = req.query.limite || 80;
+        const offset = req.query.offset || 0;
+        const out = await listarAuditoria(pool, { categoria, limite, offset });
+        if (!out.disponivel) {
+            return res.status(503).json({
+                success: false,
+                lista: [],
+                message: 'Tabela Audit_Log não encontrada. Execute npm run migrate-auditoria na pasta da API.',
+            });
         }
+        res.json({ success: true, lista: out.lista, total: out.total });
     } catch (err) {
-        console.error("Erro no cadastro:", err);
         res.status(500).json({ success: false, message: err.message });
     }
-});
-
-app.put('/admin/usuarios/:id', async (req, res) => {
-    const { id } = req.params;
-    const { nome, ra, email, tipo, id_turma, senha, turmas_professor } = req.body;
-    
-    try {
-        // ESSA LINHA RESOLVE O ERRO: Ela define o pool conectando ao banco
-        let pool = await sql.connect(dbConfig); 
-        
-        let transaction = new sql.Transaction(pool);
-        await transaction.begin();
-        
-        try {
-            const request = new sql.Request(transaction);
-
-            const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-            const sqlUpdate = temPrecisa
-                ? `
-                    UPDATE Usuarios 
-                    SET nome=@nome, 
-                        ra=@ra, 
-                        email=@email, 
-                        tipo=@tipo, 
-                        id_turma=@id_turma,
-                        senha = ISNULL(@senha, senha),
-                        precisa_alterar_senha = CASE 
-                            WHEN @senha IS NOT NULL AND LTRIM(RTRIM(@senha)) <> '' THEN 0 
-                            ELSE precisa_alterar_senha 
-                        END
-                    WHERE id=@id
-                `
-                : `
-                    UPDATE Usuarios 
-                    SET nome=@nome, 
-                        ra=@ra, 
-                        email=@email, 
-                        tipo=@tipo, 
-                        id_turma=@id_turma,
-                        senha = ISNULL(@senha, senha)
-                    WHERE id=@id
-                `;
-
-            await request
-                .input('id', sql.Int, id)
-                .input('nome', sql.VarChar, nome)
-                .input('ra', sql.VarChar, ra)
-                .input('email', sql.VarChar, email)
-                .input('tipo', sql.VarChar, tipo)
-                .input('id_turma', sql.Int, tipo === 'aluno' ? id_turma : null)
-                .input('senha', sql.VarChar, senha || null)
-                .query(sqlUpdate);
-
-            // Se for professor, atualiza os vínculos de turmas
-            if (tipo === 'professor') {
-                await new sql.Request(transaction)
-                    .input('u', sql.Int, id)
-                    .query("DELETE FROM Professor_Turmas WHERE id_usuario = @u");
-                
-                if (Array.isArray(turmas_professor)) {
-                    for (let tId of turmas_professor) {
-                        await new sql.Request(transaction)
-                            .input('u', sql.Int, id)
-                            .input('t', sql.Int, tId)
-                            .query("INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@u, @t)");
-                    }
-                }
-            }
-            
-            await transaction.commit();
-            res.json({ success: true, message: "Usuário atualizado!" });
-        } catch (e) { 
-            await transaction.rollback(); 
-            throw e; 
-        }
-    } catch (err) { 
-        console.error("Erro no PUT usuarios:", err);
-        res.status(500).json({ success: false, message: err.message }); 
-    }
-});
-
-app.delete('/admin/usuarios/:id', async (req, res) => {
-    const { id } = req.params;
-    try {
-        let pool = await sql.connect(dbConfig);
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Professor_Turmas WHERE id_usuario = @id");
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Usuarios WHERE id = @id");
-        res.json({ success: true });
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
 // ==========================================
@@ -1169,28 +1470,25 @@ app.post('/login', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-        const colPrecisa = temPrecisa
-            ? 'precisa_alterar_senha'
-            : 'CAST(0 AS BIT) AS precisa_alterar_senha';
-        const result = await pool
-            .request()
-            .input('ra', sql.VarChar, ra)
-            .input('senha', sql.VarChar, senha)
-            .input('tipo', sql.VarChar, tipo)
-            .query(`
-                SELECT id, nome, ra, email, tipo, id_turma, ${colPrecisa}
-                FROM Usuarios 
-                WHERE ra = @ra AND senha = @senha AND LOWER(tipo) = LOWER(@tipo)
-            `);
+        const row = await autenticarUsuarioPorRa(pool, ra, senha, tipo);
 
-        if (result.recordset.length > 0) {
-            const row = result.recordset[0];
+        if (row) {
             const user = usuarioSemSenha(row);
             if (temPrecisa) {
                 user.precisa_alterar_senha = Boolean(row.precisa_alterar_senha);
             } else {
-                user.precisa_alterar_senha = String(senha) === SENHA_PADRAO;
+                user.precisa_alterar_senha = await dp.verificarSenha(SENHA_PADRAO, row.senha);
             }
+            void registrarAuditoria(pool, {
+                categoria: 'acesso',
+                acao: 'login',
+                descricao: `Login: ${user.nome} (RA ${user.ra}, ${user.tipo})`,
+                entidade_tipo: 'usuario',
+                entidade_id: user.id,
+                id_usuario_executor: user.id,
+                nome_executor: user.nome,
+                tipo_executor: user.tipo,
+            });
             res.json({ success: true, user });
         } else {
             res.json({ success: false, message: 'Dados incorretos' });
@@ -1211,22 +1509,21 @@ app.post('/auth/definir-nova-senha-obrigatoria', async (req, res) => {
     }
     try {
         let pool = await sql.connect(dbConfig);
-        const ok = await pool
-            .request()
-            .input('ra', sql.VarChar, ra)
-            .input('sa', sql.VarChar, senha_atual)
-            .input('tipo', sql.VarChar, tipo)
-            .query(
-                'SELECT id FROM Usuarios WHERE ra = @ra AND senha = @sa AND LOWER(tipo) = LOWER(@tipo)',
-            );
-        if (!ok.recordset.length) {
+        const rowAuth = await autenticarUsuarioPorRa(pool, ra, senha_atual, tipo);
+        if (!rowAuth) {
             return res.json({ success: false, message: 'Senha atual incorreta.' });
         }
+        const snHash = await dp.hashSenha(nova);
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
         const sqlUpd = temPrecisa
             ? 'UPDATE Usuarios SET senha = @sn, precisa_alterar_senha = 0 WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)'
             : 'UPDATE Usuarios SET senha = @sn WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)';
-        await pool.request().input('ra', sql.VarChar, ra).input('sn', sql.VarChar, nova).input('tipo', sql.VarChar, tipo).query(sqlUpd);
+        await pool
+            .request()
+            .input('ra', sql.VarChar, ra)
+            .input('sn', sql.VarChar, snHash)
+            .input('tipo', sql.VarChar, tipo)
+            .query(sqlUpd);
         const colPrecisa = temPrecisa ? 'precisa_alterar_senha' : 'CAST(0 AS BIT) AS precisa_alterar_senha';
         const refreshed = await pool.request().input('ra', sql.VarChar, ra).input('tipo', sql.VarChar, tipo).query(`
                 SELECT id, nome, ra, email, tipo, id_turma, ${colPrecisa}
@@ -1322,9 +1619,9 @@ app.get('/professor/:pid/turmas/:tid/alunos', async (req, res) => {
             SELECT u.id, u.nome, u.ra
             FROM Usuarios u
             WHERE u.id_turma = @t AND LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
-            ORDER BY u.nome ASC
         `);
-        res.json({ success: true, lista: r.recordset || [] });
+        const lista = dp.ordenarPorCampo(dp.mapListaPii(r.recordset || []), 'nome');
+        res.json({ success: true, lista });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }
@@ -1368,7 +1665,7 @@ app.get('/professor/:pid/medias-correcoes-omr', async (req, res) => {
             INNER JOIN dbo.Professor_Turmas pt ON pt.id_usuario = @p AND pt.id_turma = c.id_turma
             ORDER BY c.id_turma ASC, u.nome ASC, pr.titulo ASC
         `);
-        const correcoes = (rCorr.recordset || []).map((row) => ({
+        const correcoes = dp.mapListaPii(rCorr.recordset || []).map((row) => ({
             ...row,
             id_correcao: Number(row.id_correcao),
             id_prova: Number(row.id_prova),
@@ -1441,7 +1738,7 @@ app.patch('/professor/:pid/correcoes-omr/:idCorrecao', async (req, res) => {
     try {
         const pool = await sql.connect(dbConfig);
         const chk = await pool.request().input('idc', sql.Int, idCor).input('prof', sql.Int, pid).query(`
-            SELECT c.id
+            SELECT c.id, COALESCE(c.criado_em, c.atualizado_em) AS data_correcao
             FROM dbo.Correcoes_Prova_Omr c
             INNER JOIN dbo.Provas p ON p.id = c.id_prova AND p.id_professor = @prof
             INNER JOIN dbo.Professor_Turmas pt ON pt.id_usuario = @prof AND pt.id_turma = c.id_turma
@@ -1451,6 +1748,16 @@ app.patch('/professor/:pid/correcoes-omr/:idCorrecao', async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: 'Correção não encontrada ou você não pode alterá-la.',
+            });
+        }
+        const dataCorr = chk.recordset[0].data_correcao;
+        if (!dataCorrecaoPermiteSubstituicaoHoje(dataCorr)) {
+            return res.status(403).json({
+                success: false,
+                codigo: 'correcao_fora_do_prazo',
+                pode_substituir_hoje: false,
+                data_correcao: dataCorr,
+                message: `Esta nota só pode ser alterada no dia da publicação (${formatarDataBrCurta(dataCorr)}). O prazo para substituir a correção já encerrou.`,
             });
         }
         await pool
@@ -1508,7 +1815,7 @@ app.get('/professor/:pid/turmas/:tid/materiais', async (req, res) => {
             WHERE tm.id_turma = @t
             ORDER BY tm.dt_publicacao DESC
         `);
-        res.json({ success: true, lista: r.recordset || [] });
+        res.json({ success: true, lista: dp.mapListaPii(r.recordset || []) });
     } catch (err) {
         const msg = err.message || '';
         if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
@@ -1568,10 +1875,11 @@ app.post('/professor/:pid/turmas/:tid/materiais', async (req, res) => {
         if (idMateria !== null && !Number.isNaN(idMateria)) {
             const vm = await pool.request()
                 .input('p', sql.Int, pid)
+                .input('t', sql.Int, tid)
                 .input('m', sql.Int, idMateria)
-                .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+                .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_turma = @t AND id_materia = @m');
             if (!vm.recordset.length) {
-                return res.status(403).json({ success: false, message: 'Matéria inválida ou não vinculada a você.' });
+                return res.status(403).json({ success: false, message: 'Matéria inválida ou não vinculada a você nesta grade.' });
             }
             const vt = await pool.request()
                 .input('t', sql.Int, tid)
@@ -1607,6 +1915,22 @@ app.post('/professor/:pid/turmas/:tid/materiais', async (req, res) => {
             VALUES (@tur, @prof, @mat, @tit, @des, @nom, @mime, @arq)
         `);
         const newId = out.recordset[0]?.id;
+        const profRow = await pool.request().input('p', sql.Int, pid).query('SELECT nome FROM Usuarios WHERE id = @p');
+        const nomeProfRaw = profRow.recordset[0]?.nome;
+        const nomeProf = nomeProfRaw
+            ? dp.descriptografarCamposPii({ nome: nomeProfRaw }).nome
+            : `Professor #${pid}`;
+        void registrarAuditoria(pool, {
+            categoria: 'material',
+            acao: 'publicacao',
+            descricao: `Material publicado: «${titulo}» (turma id ${tid})`,
+            entidade_tipo: 'material_turma',
+            entidade_id: newId,
+            id_usuario_executor: pid,
+            nome_executor: nomeProf,
+            tipo_executor: 'professor',
+            detalhes: { nome_arquivo: nomeArquivo, id_materia: idMateria },
+        });
         res.status(201).json({ success: true, message: 'Material publicado.', id: newId });
     } catch (err) {
         const msg = err.message || '';
@@ -1658,7 +1982,8 @@ app.get('/professor/:pid/materiais/:mid/arquivo', async (req, res) => {
         const r = await pool.request().input('pid', sql.Int, pid).input('mid', sql.Int, mid).query(`
             SELECT tm.arquivo, tm.mime_type, tm.nome_arquivo, tm.id_turma
             FROM Turma_Materiais tm
-            WHERE tm.id = @mid AND tm.id_professor = @pid
+            INNER JOIN Professor_Turmas pt ON pt.id_turma = tm.id_turma AND pt.id_usuario = @pid
+            WHERE tm.id = @mid
         `);
         if (!r.recordset.length) {
             return res.status(404).send('Não encontrado');
@@ -1667,7 +1992,7 @@ app.get('/professor/:pid/materiais/:mid/arquivo', async (req, res) => {
         const nome = nomeArquivoAsciiSeguro(row.nome_arquivo);
         const buf = row.arquivo;
         res.setHeader('Content-Type', String(row.mime_type || 'application/octet-stream'));
-        res.setHeader('Content-Disposition', `attachment; filename="${nome.replace(/"/g, '')}"`);
+        res.setHeader('Content-Disposition', `inline; filename="${nome.replace(/"/g, '')}"`);
         res.send(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
     } catch (err) {
         const msg = err.message || '';
@@ -1709,7 +2034,7 @@ app.get('/aluno/:aid/materiais', async (req, res) => {
             WHERE tm.id_turma = @t
             ORDER BY tm.dt_publicacao DESC
         `);
-        res.json({ success: true, lista: r.recordset || [] });
+        res.json({ success: true, lista: dp.mapListaPii(r.recordset || []) });
     } catch (err) {
         const msg = err.message || '';
         if (/invalid object name/i.test(msg) && /turma_materiais/i.test(msg)) {
@@ -1753,7 +2078,7 @@ app.get('/aluno/:aid/materiais/:mid/arquivo', async (req, res) => {
         const nome = nomeArquivoAsciiSeguro(row.nome_arquivo);
         const buf = row.arquivo;
         res.setHeader('Content-Type', String(row.mime_type || 'application/octet-stream'));
-        res.setHeader('Content-Disposition', `attachment; filename="${nome.replace(/"/g, '')}"`);
+        res.setHeader('Content-Disposition', `inline; filename="${nome.replace(/"/g, '')}"`);
         res.send(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
     } catch (err) {
         const msg = err.message || '';
@@ -1834,7 +2159,7 @@ app.get('/professor/:pid/provas/:idProva/capa', async (req, res) => {
             SELECT alternativa_correta FROM Questoes_Prova WHERE id_prova = @idp ORDER BY ordem ASC
         `);
         const gabarito = qs.recordset.map((q) => normalizarGabaritoChar(q.alternativa_correta));
-        const row = cab.recordset[0];
+        const row = dp.descriptografarCamposPii(cab.recordset[0]);
         const html = montarHtmlCapaProva(
             {
                 materia: row.nome_materia,
@@ -1897,7 +2222,7 @@ app.get('/professor/:pid/provas/:idProva/pdf-completo', async (req, res) => {
             ORDER BY ordem ASC
         `);
         const questoes = serializarQuestoesProvaLista(qs.recordset);
-        const row = cab.recordset[0];
+        const row = dp.descriptografarCamposPii(cab.recordset[0]);
         const html = montarHtmlProvaCompleta(
             {
                 titulo: row.titulo,
@@ -1973,7 +2298,8 @@ app.post(
         }
         try {
             let pool = await sql.connect(dbConfig);
-            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva);
+            const optsIa = extrairOpcoesIaDoRequest(req);
+            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva, optsIa);
             if (out.erro) {
                 return res.status(out.erro.status).json(out.erro.json);
             }
@@ -1991,8 +2317,52 @@ app.post(
     },
 );
 
+/** Status da correção OMR (existe? pode substituir hoje?). */
+app.get(
+    '/professor/:pid/turmas/:tid/provas/:idProva/correcao-omr-aluno/:aid',
+    validarIdsRegistrarCorrecaoOmrMiddleware,
+    async (req, res) => {
+        const idP = parseInt(req.params.pid, 10);
+        const tid = parseInt(req.params.tid, 10);
+        const idProva = parseInt(req.params.idProva, 10);
+        const idAluno = parseInt(req.params.aid, 10);
+        try {
+            const pool = await sql.connect(dbConfig);
+            const vProfTur = await pool.request().input('p', sql.Int, idP).input('t', sql.Int, tid).query(`
+                SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t
+            `);
+            if (!vProfTur.recordset.length) {
+                return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+            }
+            const status = await obterStatusCorrecaoOmrAluno(pool, idProva, idAluno);
+            return res.json({
+                success: true,
+                ...status,
+                data_correcao_formatada: status.data_correcao
+                    ? formatarDataBrCurta(status.data_correcao)
+                    : null,
+                mensagem: !status.existe
+                    ? 'Nenhuma correção publicada ainda para este aluno nesta prova.'
+                    : status.pode_substituir_hoje
+                      ? 'Você pode substituir a correção até o fim de hoje (mesmo dia da publicação).'
+                      : `Correção publicada em ${formatarDataBrCurta(status.data_correcao)}. Substituição não permitida após esse dia.`,
+            });
+        } catch (err) {
+            const msg = err.message || '';
+            if (/invalid column name.*criado_em/i.test(msg)) {
+                return res.status(503).json({
+                    success: false,
+                    message: 'Execute npm run migrate-correcoes-criado-em no servidor (coluna criado_em).',
+                });
+            }
+            res.status(500).json({ success: false, message: msg });
+        }
+    },
+);
+
 /** Registra nota + detalhes OMR por aluno para uma prova da turma (upsert por prova/aluno).
  * Mesmo formato de imagem da rota `/omr-teste`. Exige vínculos turma ↔ professor ↔ prova ↔ aluno coerentes.
+ * Substituição só no mesmo dia civil da primeira publicação (criado_em).
  */
 app.post(
     '/professor/:pid/turmas/:tid/provas/:idProva/registrar-correcao-aluno/:aid',
@@ -2053,11 +2423,37 @@ app.post(
                 return res.status(404).json({ success: false, message: 'Aluno não encontrado nesta turma.' });
             }
 
-            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva);
+            let statusPrevio;
+            try {
+                statusPrevio = await obterStatusCorrecaoOmrAluno(pool, idProva, idAluno);
+            } catch (eStatus) {
+                const mSt = String(eStatus.message || '');
+                if (/invalid column name.*criado_em/i.test(mSt)) {
+                    return res.status(503).json({
+                        success: false,
+                        message: 'Execute npm run migrate-correcoes-criado-em no servidor (coluna criado_em).',
+                    });
+                }
+                throw eStatus;
+            }
+            if (statusPrevio.existe && !statusPrevio.pode_substituir_hoje) {
+                return res.status(403).json({
+                    success: false,
+                    codigo: 'correcao_fora_do_prazo',
+                    pode_substituir_hoje: false,
+                    data_correcao: statusPrevio.data_correcao,
+                    nota_zero_dez: statusPrevio.nota_zero_dez,
+                    message: `Esta prova já foi corrigida para este aluno em ${formatarDataBrCurta(statusPrevio.data_correcao)}. Só é possível substituir no mesmo dia da publicação.`,
+                });
+            }
+
+            const optsIa = extrairOpcoesIaDoRequest(req);
+            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva, optsIa);
             if (out.erro) {
                 return res.status(out.erro.status).json(out.erro.json);
             }
-            const payload = out.body;
+            const revisaoManual = extrairRevisaoManualProfessor(req);
+            const payload = revisaoManual ? aplicarRevisaoManualNoPayload(out.body, revisaoManual) : out.body;
             const questoes = payload.questoes || [];
             const extras = extrairExtrasRevisaoProfessor(req);
 
@@ -2091,7 +2487,7 @@ app.post(
             });
 
             try {
-                const idCorrecao = await gravarOuAtualizarCorrecaoOmr(pool, {
+                const gravacao = await gravarOuAtualizarCorrecaoOmr(pool, {
                     id_prova: idProva,
                     id_aluno: idAluno,
                     id_professor: idP,
@@ -2107,12 +2503,34 @@ app.post(
                 return res.json({
                     ...payload,
                     gravado: true,
-                    id_correcao: idCorrecao,
+                    correcao_substituida: !!gravacao.substituido,
+                    id_correcao: gravacao.id,
                     id_aluno: idAluno,
                     id_turma: tid,
+                    mensagem:
+                        (payload.mensagem || '') +
+                        (gravacao.substituido
+                            ? ' Correção anterior deste aluno nesta prova foi substituída.'
+                            : ' Correção registrada para o aluno.'),
                 });
             } catch (ePersist) {
+                if (ePersist instanceof CorrecaoSubstituicaoBloqueadaError) {
+                    const d = ePersist.data_correcao;
+                    return res.status(403).json({
+                        success: false,
+                        codigo: 'correcao_fora_do_prazo',
+                        pode_substituir_hoje: false,
+                        data_correcao: d,
+                        message: `Esta prova já foi corrigida para este aluno em ${formatarDataBrCurta(d)}. Só é possível substituir no mesmo dia da publicação.`,
+                    });
+                }
                 const m = String(ePersist.message || '');
+                if (/invalid column name.*criado_em/i.test(m)) {
+                    return res.status(503).json({
+                        success: false,
+                        message: 'Execute npm run migrate-correcoes-criado-em no servidor (coluna criado_em).',
+                    });
+                }
                 if (/invalid column name.*foto_omr_imagem/i.test(m)) {
                     return res.status(503).json({
                         success: false,
@@ -2253,7 +2671,7 @@ app.get('/aluno/:id/resumo', async (req, res) => {
         if (!u.recordset.length) {
             return res.status(404).json({ success: false, message: 'Aluno não encontrado.' });
         }
-        const aluno = u.recordset[0];
+        const aluno = dp.descriptografarCamposPii(u.recordset[0]);
 
         let proximosEventos = [];
         let totalProvasFuturas = 0;
@@ -2338,11 +2756,14 @@ app.get('/aluno/:id/correcoes-prova-omr', async (req, res) => {
                        c.total_questoes, c.acertos_total, c.total_leituras_confiaveis, c.detalhes_json,
                        CONVERT(varchar(19), c.atualizado_em, 120) AS atualizado_em,
                        p.titulo AS titulo_prova,
-                       m.nome_materia, t.nome_turma, t.periodo AS turno_turma
+                       p.id_professor,
+                       m.nome_materia, t.nome_turma, t.periodo AS turno_turma,
+                       prof.nome AS nome_professor
                 FROM dbo.Correcoes_Prova_Omr c
                 INNER JOIN Provas p ON c.id_prova = p.id
                 INNER JOIN Materias m ON p.id_materia = m.id
                 INNER JOIN Turmas t ON c.id_turma = t.id
+                INNER JOIN Usuarios prof ON prof.id = p.id_professor
                 WHERE c.id_aluno = @uid
                 ORDER BY c.atualizado_em DESC
             `);
@@ -2359,7 +2780,7 @@ app.get('/aluno/:id/correcoes-prova-omr', async (req, res) => {
                 } catch {
                     questoesParsed = [];
                 }
-                const copy = { ...row };
+                const copy = dp.descriptografarCamposPii(row);
                 delete copy.detalhes_json;
                 return {
                     ...copy,
@@ -2418,15 +2839,18 @@ app.get('/aluno/:ida/correcoes-prova-omr/:idCorr/revisao', async (req, res) => {
                            c.total_questoes, c.acertos_total,
                            CONVERT(varchar(19), c.atualizado_em, 120) AS atualizado_em,
                            p.titulo AS titulo_prova,
+                           p.id_professor,
                            m.nome_materia, t.nome_turma, t.periodo AS turno_turma,
+                           prof.nome AS nome_professor,
                            c.detalhes_json, c.foto_omr_imagem
                     FROM dbo.Correcoes_Prova_Omr c
                     INNER JOIN Provas p ON c.id_prova = p.id
                     INNER JOIN Materias m ON p.id_materia = m.id
                     INNER JOIN Turmas t ON c.id_turma = t.id
+                    INNER JOIN Usuarios prof ON prof.id = p.id_professor
                     WHERE c.id = @idc AND c.id_aluno = @uid
                 `);
-            const rowCab = r.recordset[0];
+            const rowCab = r.recordset[0] ? dp.descriptografarCamposPii(r.recordset[0]) : null;
             if (!rowCab) {
                 return res.status(404).json({ success: false, message: 'Correção não encontrada.' });
             }
@@ -2583,10 +3007,11 @@ app.post('/professor/provas', async (req, res) => {
 
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
+            .input('t', sql.Int, idTurNum)
             .input('m', sql.Int, idMatNum)
-            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_turma = @t AND id_materia = @m');
         if (!vProfMat.recordset.length) {
-            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria nesta grade.' });
         }
 
         const vProfTur = await pool.request()
@@ -2692,9 +3117,9 @@ app.get('/professor/:id/banco-questoes', async (req, res) => {
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfessor)
             .input('m', sql.Int, idMateria)
-            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_materia = @m');
         if (!vProfMat.recordset.length) {
-            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria em nenhuma grade.' });
         }
         const colImgQb = tabelaTemImagem('Questoes_Banco')
             ? 'qb.imagem, qb.imagem_altura'
@@ -2713,7 +3138,11 @@ app.get('/professor/:id/banco-questoes', async (req, res) => {
             SELECT COUNT(*) AS n FROM Questoes_Banco WHERE id_materia = @m
         `);
         const total = countReq.recordset[0]?.n ?? result.recordset.length;
-        res.json({ success: true, lista: result.recordset, total });
+        res.json({
+            success: true,
+            lista: dp.mapListaPii(result.recordset || []),
+            total,
+        });
     } catch (err) {
         const msg = err.message || '';
         if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
@@ -2748,9 +3177,9 @@ app.post('/professor/banco-questoes', async (req, res) => {
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
             .input('m', sql.Int, idMatNum)
-            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_materia = @m');
         if (!vProfMat.recordset.length) {
-            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria em nenhuma grade.' });
         }
 
         let transaction = new sql.Transaction(pool);
@@ -2836,9 +3265,9 @@ app.put('/professor/:pid/banco-questoes/:id', async (req, res) => {
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
             .input('m', sql.Int, idMatNum)
-            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_materia = @m');
         if (!vProfMat.recordset.length) {
-            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria em nenhuma grade.' });
         }
 
         const reqUp = pool
@@ -2906,9 +3335,9 @@ app.delete('/professor/:pid/banco-questoes/:id', async (req, res) => {
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
             .input('m', sql.Int, idMatNum)
-            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_materia = @m');
         if (!vProfMat.recordset.length) {
-            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria em nenhuma grade.' });
         }
 
         const del = await pool.request().input('idq', sql.Int, idQuestao).query('DELETE FROM Questoes_Banco WHERE id = @idq');
@@ -2953,10 +3382,11 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
 
         const vProfMat = await pool.request()
             .input('p', sql.Int, idProfNum)
+            .input('t', sql.Int, idTurNum)
             .input('m', sql.Int, idMatNum)
-            .query('SELECT 1 AS ok FROM Materia_Professores WHERE id_professor = @p AND id_materia = @m');
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_turma = @t AND id_materia = @m');
         if (!vProfMat.recordset.length) {
-            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria.' });
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria nesta grade.' });
         }
 
         const vProfTur = await pool.request()
@@ -3353,153 +3783,32 @@ app.delete('/professor/agenda/eventos/:id', async (req, res) => {
 });
 
 // ==========================================
-//           ROTAS DE MATÉRIAS (V2)
-// ==========================================
-
-app.get('/admin/materias', async (req, res) => {
-    try {
-        let pool = await sql.connect(dbConfig);
-        
-        // Passo 1: Busca todas as matérias
-        let resMat = await pool.request().query("SELECT id, nome_materia FROM Materias ORDER BY nome_materia ASC");
-        let materias = resMat.recordset;
-
-        // Passo 2: Busca todos os vínculos de Turmas
-        let resTurmas = await pool.request().query(`
-            SELECT mt.id_materia, t.id, t.nome_turma, t.periodo 
-            FROM Materia_Turmas mt
-            JOIN Turmas t ON mt.id_turma = t.id
-        `);
-        
-        // Passo 3: Busca todos os vínculos de Professores
-        let resProfs = await pool.request().query(`
-            SELECT mp.id_materia, u.id, u.nome 
-            FROM Materia_Professores mp
-            JOIN Usuarios u ON mp.id_professor = u.id
-        `);
-
-        // Passo 4: O JavaScript junta tudo de forma limpa
-        let listaProcessada = materias.map(m => {
-            let minhasTurmas = resTurmas.recordset.filter(t => t.id_materia === m.id);
-            let meusProfs = resProfs.recordset.filter(p => p.id_materia === m.id);
-
-            return {
-                id: m.id,
-                nome_materia: m.nome_materia,
-                turmas_nomes: minhasTurmas.map(t => t.nome_turma).join(', '),
-                professores_nomes: meusProfs.map(p => p.nome).join(', '),
-                turmas_ids: minhasTurmas.map(t => t.id),
-                professores_ids: meusProfs.map(p => p.id)
-            };
-        });
-
-        res.json({ success: true, lista: listaProcessada });
-    } catch (err) { 
-        console.error("Erro ao listar matérias:", err);
-        res.status(500).json({ success: false, message: err.message }); 
-    }
-});
-
-app.post('/admin/materias/v2', async (req, res) => {
-    const { nome_materia, professores, turmas } = req.body;
-    try {
-        let pool = await sql.connect(dbConfig);
-        let transaction = new sql.Transaction(pool);
-        await transaction.begin();
-        try {
-            let resMat = await new sql.Request(transaction)
-                .input('nome', sql.VarChar, nome_materia)
-                .query("INSERT INTO Materias (nome_materia) OUTPUT INSERTED.id VALUES (@nome)");
-            const materiaId = resMat.recordset[0].id;
-
-            if (professores && professores.length > 0) {
-                for (let profId of professores) {
-                    await new sql.Request(transaction)
-                        .input('m', sql.Int, materiaId)
-                        .input('p', sql.Int, profId)
-                        .query("INSERT INTO Materia_Professores (id_materia, id_professor) VALUES (@m, @p)");
-                }
-            }
-            if (turmas && turmas.length > 0) {
-                for (let turmaId of turmas) {
-                    await new sql.Request(transaction)
-                        .input('m', sql.Int, materiaId)
-                        .input('t', sql.Int, turmaId)
-                        .query("INSERT INTO Materia_Turmas (id_materia, id_turma) VALUES (@m, @t)");
-                }
-            }
-            await transaction.commit();
-            res.json({ success: true, message: "Grade criada com sucesso!" });
-        } catch (e) { await transaction.rollback(); throw e; }
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
-});
-
-app.put('/admin/materias/v2/:id', async (req, res) => {
-    const { id } = req.params;
-    const { nome_materia, professores, turmas } = req.body;
-    try {
-        let pool = await sql.connect(dbConfig);
-        let transaction = new sql.Transaction(pool);
-        await transaction.begin();
-        try {
-            await new sql.Request(transaction)
-                .input('id', sql.Int, id)
-                .input('nome', sql.VarChar, nome_materia)
-                .query("UPDATE Materias SET nome_materia = @nome WHERE id = @id");
-
-            await new sql.Request(transaction).input('id', sql.Int, id).query("DELETE FROM Materia_Professores WHERE id_materia = @id");
-            await new sql.Request(transaction).input('id', sql.Int, id).query("DELETE FROM Materia_Turmas WHERE id_materia = @id");
-
-            if (professores && professores.length > 0) {
-                for (let profId of professores) {
-                    await new sql.Request(transaction)
-                        .input('m', sql.Int, id)
-                        .input('p', sql.Int, profId)
-                        .query("INSERT INTO Materia_Professores (id_materia, id_professor) VALUES (@m, @p)");
-                }
-            }
-            if (turmas && turmas.length > 0) {
-                for (let turmaId of turmas) {
-                    await new sql.Request(transaction)
-                        .input('m', sql.Int, id)
-                        .input('t', sql.Int, turmaId)
-                        .query("INSERT INTO Materia_Turmas (id_materia, id_turma) VALUES (@m, @t)");
-                }
-            }
-            await transaction.commit();
-            res.json({ success: true, message: "Grade atualizada com sucesso!" });
-        } catch (e) { await transaction.rollback(); throw e; }
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
-});
-
-app.delete('/admin/materias/:id', async (req, res) => {
-    const { id } = req.params;
-    try {
-        let pool = await sql.connect(dbConfig);
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Materia_Professores WHERE id_materia = @id");
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Materia_Turmas WHERE id_materia = @id");
-        await pool.request().input('id', sql.Int, id).query("DELETE FROM Materias WHERE id = @id");
-        res.json({ success: true });
-    } catch (err) { res.status(500).json({ success: false, message: err.message }); }
-});
-
-// ==========================================
 //      ROTAS DE SOLICITAÇÕES (ACESSO/SENHA)
 // ==========================================
 
 app.post('/solicitar-acesso', async (req, res) => {
     const { nome, ra, email, tipo } = req.body;
     try {
+        const sol = dp.prepararSolicitacaoAcessoParaBanco({ nome, ra, email, tipo });
         let pool = await sql.connect(dbConfig); // Conecta primeiro!
         await pool.request()
-            .input('nome', sql.VarChar, nome)
-            .input('ra', sql.VarChar, ra)
-            .input('email', sql.VarChar, email)
-            .input('tipo', sql.VarChar, tipo)
+            .input('nome', sql.NVarChar, sol.nome)
+            .input('ra', sql.VarChar, sol.ra)
+            .input('email', sql.NVarChar, sol.email)
+            .input('tipo', sql.VarChar, sol.tipo)
             .query(`
                 INSERT INTO SolicitacoesAcesso (nome, ra, email, tipo, status)
                 VALUES (@nome, @ra, @email, @tipo, 'Pendente')
             `);
+        void registrarAuditoria(pool, {
+            categoria: 'solicitacao',
+            acao: 'acesso_solicitado',
+            descricao: `Solicitação de acesso: ${nome} (RA ${ra}, perfil ${tipo})`,
+            entidade_tipo: 'solicitacao_acesso',
+            detalhes: { email, tipo },
+            nome_executor: nome,
+            tipo_executor: tipo || 'visitante',
+        });
         res.status(201).json({ success: true });
     } catch (error) {
         console.error("Erro ao solicitar:", error);
@@ -3525,7 +3834,7 @@ app.post('/recuperar-senha/solicitar', async (req, res) => {
         if (!userQ.recordset.length) {
             return res.json({ success: false, message: 'Não encontramos um cadastro com esse RA.' });
         }
-        const u = userQ.recordset[0];
+        const u = dp.descriptografarUsuario(userQ.recordset[0]);
         if (!emailsIguais(u.email, email)) {
             return res.json({ success: false, message: 'O e-mail não confere com o cadastro deste RA.' });
         }
@@ -3555,10 +3864,11 @@ app.post('/recuperar-senha/solicitar', async (req, res) => {
             });
         }
 
+        const codigoArmazenado = dp.criptografarCodigoRecuperacao(codigo);
         await pool
             .request()
             .input('ra', sql.VarChar, ra)
-            .input('codigo', sql.VarChar, codigo)
+            .input('codigo', sql.VarChar, codigoArmazenado)
             .input('exp', sql.DateTime, expira)
             .query(`
                 INSERT INTO SolicitacoesSenha (ra_usuario, status, email_confirmado, codigo_verificacao, codigo_expira)
@@ -3619,23 +3929,36 @@ app.post('/recuperar-senha/confirmar-codigo', async (req, res) => {
                     'Confirmação por código não está disponível neste servidor (atualize o banco com migracao_senhas_fluxo.sql).',
             });
         }
-        const upd = await pool
-            .request()
-            .input('ra', sql.VarChar, ra)
-            .input('codigo', sql.VarChar, codigo)
-            .query(`
-                UPDATE SolicitacoesSenha
-                SET email_confirmado = 1,
-                    codigo_verificacao = NULL,
-                    codigo_expira = NULL
-                OUTPUT INSERTED.id
+        const pendentes = await pool.request().input('ra', sql.VarChar, ra).query(`
+                SELECT id, codigo_verificacao
+                FROM SolicitacoesSenha
                 WHERE ra_usuario = @ra
-                  AND codigo_verificacao = @codigo
+                  AND codigo_verificacao IS NOT NULL
                   AND codigo_expira > GETDATE()
                   AND (status = 'pendente' OR status = 'Pendente')
             `);
+        let idConfirmado = null;
+        for (const row of pendentes.recordset || []) {
+            const arm = row.codigo_verificacao;
+            const plain = dp.estaCriptografado(arm)
+                ? dp.descriptografarCodigoRecuperacao(arm)
+                : String(arm || '');
+            if (String(plain).trim() === codigo) {
+                idConfirmado = row.id;
+                break;
+            }
+        }
+        if (idConfirmado) {
+            await pool.request().input('id', sql.Int, idConfirmado).query(`
+                    UPDATE SolicitacoesSenha
+                    SET email_confirmado = 1,
+                        codigo_verificacao = NULL,
+                        codigo_expira = NULL
+                    WHERE id = @id
+                `);
+        }
 
-        if (!upd.recordset.length) {
+        if (!idConfirmado) {
             return res.json({
                 success: false,
                 message: 'Código inválido ou expirado. Solicite um novo código.',
@@ -3659,32 +3982,6 @@ app.post('/solicitar-senha', async (req, res) => {
         message:
             'Fluxo atualizado: use recuperação em duas etapas (RA e e-mail + código enviado por e-mail).',
     });
-});
-
-app.get('/admin/pendencias', async (req, res) => {
-    try {
-        let pool = await sql.connect(dbConfig);
-        const fluxoEmail = await solicitacoesSenhaTemFluxoEmail(pool);
-        const acessos = await pool.request().query("SELECT * FROM SolicitacoesAcesso WHERE status = 'Pendente' OR status = 'pendente'");
-
-        const filtroSenhaExtra = fluxoEmail ? 'AND (s.email_confirmado = 1)' : '';
-        const senhas = await pool.request().query(`
-            SELECT s.id, s.ra_usuario, u.nome, s.data_pedido 
-            FROM SolicitacoesSenha s 
-            JOIN Usuarios u ON s.ra_usuario = u.ra 
-            WHERE (s.status = 'Pendente' OR s.status = 'pendente')
-              ${filtroSenhaExtra}
-        `);
-
-        res.json({
-            success: true,
-            novosAcessos: acessos.recordset || [],
-            resetsSenha: senhas.recordset || [],
-        });
-    } catch (err) {
-        console.error('Erro ao buscar pendências:', err);
-        res.status(500).json({ success: false, message: 'Erro interno no servidor' });
-    }
 });
 
 app.post('/admin/solicitacoes-senha/:id/redefinir', async (req, res) => {
@@ -3716,13 +4013,14 @@ app.post('/admin/solicitacoes-senha/:id/redefinir', async (req, res) => {
         }
 
         const raUsuario = sol.recordset[0].ra_usuario;
+        const snHash = await dp.hashSenha(SENHA_PADRAO);
 
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
         const sqlUpdUser = temPrecisa
             ? 'UPDATE Usuarios SET senha = @s, precisa_alterar_senha = 1 WHERE ra = @ra'
             : 'UPDATE Usuarios SET senha = @s WHERE ra = @ra';
 
-        await pool.request().input('ra', sql.VarChar, raUsuario).input('s', sql.VarChar, SENHA_PADRAO).query(sqlUpdUser);
+        await pool.request().input('ra', sql.VarChar, raUsuario).input('s', sql.VarChar, snHash).query(sqlUpdUser);
 
         await pool.request().input('id', sql.Int, id).query('DELETE FROM SolicitacoesSenha WHERE id = @id');
 
@@ -3730,7 +4028,7 @@ app.post('/admin/solicitacoes-senha/:id/redefinir', async (req, res) => {
             .request()
             .input('ra', sql.VarChar, raUsuario)
             .query('SELECT nome, email FROM Usuarios WHERE ra = @ra');
-        const ur = uRow.recordset[0];
+        const ur = uRow.recordset[0] ? dp.descriptografarUsuario(uRow.recordset[0]) : null;
         if (ur && String(ur.email || '').trim()) {
             void enviarEmailChamadoSenhaResolvido({
                 para: String(ur.email).trim(),
@@ -3739,6 +4037,16 @@ app.post('/admin/solicitacoes-senha/:id/redefinir', async (req, res) => {
                 if (!r.ok && !r.skipped) console.warn('[UniCheck mail] Aviso chamado resolvido:', r.error);
             });
         }
+
+        void registrarAuditoria(pool, {
+            categoria: 'solicitacao',
+            acao: 'senha_redefinida',
+            descricao: `Senha redefinida pelo admin para RA ${raUsuario} (padrão ${SENHA_PADRAO})`,
+            entidade_tipo: 'solicitacao_senha',
+            entidade_id: id,
+            detalhes: { ra: raUsuario, nome: ur?.nome },
+            ...contextoExecutor(req),
+        });
 
         res.json({
             success: true,
@@ -3749,41 +4057,18 @@ app.post('/admin/solicitacoes-senha/:id/redefinir', async (req, res) => {
     }
 });
 
-app.post('/admin/aprovar-acesso', async (req, res) => {
-    const { id, nome, ra, email, tipo } = req.body;
-    try {
-        let pool = await sql.connect(dbConfig);
-        const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-        const sqlIns = temPrecisa
-            ? 'INSERT INTO Usuarios (nome, ra, email, senha, tipo, precisa_alterar_senha) VALUES (@nome, @ra, @email, @senha, @tipo, 1)'
-            : 'INSERT INTO Usuarios (nome, ra, email, senha, tipo) VALUES (@nome, @ra, @email, @senha, @tipo)';
-        await pool
-            .request()
-            .input('nome', sql.VarChar, nome)
-            .input('ra', sql.VarChar, ra)
-            .input('email', sql.VarChar, email || null)
-            .input('senha', sql.VarChar, SENHA_PADRAO)
-            .input('tipo', sql.VarChar, tipo)
-            .query(sqlIns);
-
-        await pool.request().input('id', sql.Int, id).query("UPDATE SolicitacoesAcesso SET status = 'aprovado' WHERE id = @id");
-
-        if (email && String(email).trim()) {
-            void enviarEmailAcessoUniCheckCriado({
-                para: String(email).trim(),
-                nome,
-                ra,
-                tipo,
-                senhaPadrao: SENHA_PADRAO,
-            }).then((r) => {
-                if (!r.ok && !r.skipped) console.warn('[UniCheck mail] Aviso acesso criado:', r.error);
-            });
-        }
-
-        res.json({ success: true });
-    } catch (err) {
-        res.status(500).json({ success: false, message: err.message });
-    }
+registerAdminRoutes(app, {
+    sql,
+    dbConfig,
+    dp,
+    SENHA_PADRAO,
+    usuarioSemSenha,
+    usuariosTemPrecisaAlterarSenha,
+    solicitacoesSenhaTemFluxoEmail,
+    registrarAuditoria,
+    contextoExecutor,
+    enviarEmailAcessoUniCheckCriado,
+    enviarEmailChamadoSenhaResolvido,
 });
 
 const PORT = 3000;

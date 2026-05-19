@@ -14,7 +14,15 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import { Picker } from '@react-native-picker/picker';
 
-export default function GerenciarTurmas({ onBack }) {
+function nomeCursoSemTurno(nome) {
+  return String(nome || '').replace(/\s*\([^)]*\)\s*$/g, '').trim();
+}
+
+function unidadePorNome(nome) {
+  return /bimestre/i.test(String(nome || '')) ? 'bimestre' : 'semestre';
+}
+
+export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
   const [loading, setLoading] = useState(false);
   const [turmas, setTurmas] = useState([]);
   const [nomeAntigoSalvo, setNomeAntigoSalvo] = useState('');
@@ -22,8 +30,10 @@ export default function GerenciarTurmas({ onBack }) {
   const [nomeTurma, setNomeTurma] = useState('');
   const [periodo, setPeriodo] = useState('Manhã');
   const [numSemestres, setNumSemestres] = useState(1);
+  const [tipoDivisaoCurso, setTipoDivisaoCurso] = useState('semestre');
   const [editandoId, setEditandoId] = useState(null);
   const [grupoAberto, setGrupoAberto] = useState(null);
+  const [gruposSelecionados, setGruposSelecionados] = useState([]);
   const scrollRef = useRef(null);
 
   const [modalAlunosVisivel, setModalAlunosVisivel] = useState(false);
@@ -33,6 +43,13 @@ export default function GerenciarTurmas({ onBack }) {
   const [marcadosAlunos, setMarcadosAlunos] = useState({});
   const [buscaAlunosModal, setBuscaAlunosModal] = useState('');
   const [salvandoAlunos, setSalvandoAlunos] = useState(false);
+  const [modalProfessoresVisivel, setModalProfessoresVisivel] = useState(false);
+  const [turmaProfessoresPayload, setTurmaProfessoresPayload] = useState(null);
+  const [professoresLoading, setProfessoresLoading] = useState(false);
+  const [professoresLista, setProfessoresLista] = useState([]);
+  const [marcadosProfessores, setMarcadosProfessores] = useState({});
+  const [buscaProfessoresModal, setBuscaProfessoresModal] = useState('');
+  const [salvandoProfessores, setSalvandoProfessores] = useState(false);
 
   const irAoTopo = () => {
     requestAnimationFrame(() => {
@@ -69,6 +86,23 @@ export default function GerenciarTurmas({ onBack }) {
     });
   }, [elencoLista, buscaAlunosModal]);
 
+  const listaFiltradaProfessores = useMemo(() => {
+    const q = buscaProfessoresModal.trim().toLowerCase();
+    if (!q) return professoresLista;
+    const d = q.replace(/\D/g, '');
+    return professoresLista.filter((p) => {
+      const nome = String(p?.nome ?? '').toLowerCase();
+      const ra = String(p?.ra ?? '').replace(/\s/g, '').toLowerCase();
+      const email = String(p?.email ?? '').toLowerCase();
+      return nome.includes(q) || email.includes(q) || (d.length > 0 && ra.includes(d));
+    });
+  }, [professoresLista, buscaProfessoresModal]);
+
+  const gruposTurma = useMemo(
+    () => Array.from(new Set(turmas.map((t) => `${t.nome_turma.split(' - ')[0]}|${t.periodo}`))).sort(),
+    [turmas],
+  );
+
   const abrirModalAlunos = useCallback(
     async (turmaLinha) => {
       const id = Number(turmaLinha?.id);
@@ -84,7 +118,7 @@ export default function GerenciarTurmas({ onBack }) {
         const res = await fetch(`${baseUrl}/admin/turmas/${id}/elenco-alunos-edicao`);
         const data = await res.json();
         if (!data.success) {
-          Alert.alert('Turma', data.message || 'Não foi possível carregar o elenco.');
+          Alert.alert('Curso', data.message || 'Não foi possível carregar o elenco.');
           setModalAlunosVisivel(false);
           return;
         }
@@ -135,7 +169,7 @@ export default function GerenciarTurmas({ onBack }) {
         return;
       }
       if (!data.success) {
-        Alert.alert('Turma', data.message || 'Não foi possível salvar.');
+        Alert.alert('Curso', data.message || 'Não foi possível salvar.');
         return;
       }
       Alert.alert('Sucesso', data.message || 'Alunos atualizados.');
@@ -147,8 +181,86 @@ export default function GerenciarTurmas({ onBack }) {
     }
   };
 
+  const abrirModalProfessores = useCallback(
+    async (turmaLinha) => {
+      const id = Number(turmaLinha?.id);
+      if (!Number.isFinite(id)) return;
+      setTurmaProfessoresPayload({ id, nome_turma: turmaLinha.nome_turma || `#${id}` });
+      setBuscaProfessoresModal('');
+      setMarcadosProfessores({});
+      setProfessoresLista([]);
+      setModalProfessoresVisivel(true);
+      setProfessoresLoading(true);
+      try {
+        const baseUrl = await getApiUrl();
+        const res = await fetch(`${baseUrl}/admin/turmas/${id}/elenco-professores-edicao`);
+        const data = await res.json();
+        if (!data.success) {
+          Alert.alert('Curso', data.message || 'Não foi possível carregar professores.');
+          setModalProfessoresVisivel(false);
+          return;
+        }
+        const lista = Array.isArray(data.lista) ? data.lista : [];
+        setProfessoresLista(lista);
+        const M = {};
+        lista.forEach((row) => {
+          if (row.nesta_turma && row.id != null) M[row.id] = true;
+        });
+        setMarcadosProfessores(M);
+      } catch (e) {
+        Alert.alert('Erro', 'Falha ao carregar professores.');
+        setModalProfessoresVisivel(false);
+      } finally {
+        setProfessoresLoading(false);
+      }
+    },
+    [],
+  );
+
+  const toggleMarcadoProfessor = (idRow) => {
+    const uid = Number(idRow);
+    if (!Number.isFinite(uid)) return;
+    setMarcadosProfessores((prev) => ({
+      ...prev,
+      [uid]: !prev[uid],
+    }));
+  };
+
+  const salvarProfessoresTurma = async () => {
+    if (!turmaProfessoresPayload?.id) return;
+    const ids = Object.keys(marcadosProfessores)
+      .map((k) => parseInt(k, 10))
+      .filter((n) => marcadosProfessores[n] === true && Number.isFinite(n));
+    setSalvandoProfessores(true);
+    try {
+      const baseUrl = await getApiUrl();
+      const res = await fetch(`${baseUrl}/admin/turmas/${turmaProfessoresPayload.id}/membros-professores`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        Alert.alert('Servidor', 'Resposta inválida.');
+        return;
+      }
+      if (!data.success) {
+        Alert.alert('Curso', data.message || 'Não foi possível salvar professores.');
+        return;
+      }
+      Alert.alert('Sucesso', data.message || 'Professores atualizados.');
+      setModalProfessoresVisivel(false);
+    } catch (e) {
+      Alert.alert('Erro', 'Falha na conexão.');
+    } finally {
+      setSalvandoProfessores(false);
+    }
+  };
+
   const salvarTurmas = async () => {
-    if (!nomeTurma) return Alert.alert('Erro', 'Nomeie a turma');
+    if (!nomeTurma) return Alert.alert('Erro', 'Nomeie o curso');
     setLoading(true);
     try {
       const baseUrl = await getApiUrl();
@@ -159,6 +271,7 @@ export default function GerenciarTurmas({ onBack }) {
         nome_turma: nomeTurma,
         periodo: periodo,
         semestres: numSemestres,
+        unidade_periodo: tipoDivisaoCurso,
       };
 
       if (editandoId) {
@@ -177,6 +290,7 @@ export default function GerenciarTurmas({ onBack }) {
       if (data.success) {
         setNomeTurma('');
         setNumSemestres(1);
+        setTipoDivisaoCurso('semestre');
         setEditandoId(null);
         carregarDados();
         Alert.alert('Sucesso', data.message || 'Operação realizada!');
@@ -191,7 +305,7 @@ export default function GerenciarTurmas({ onBack }) {
   };
 
   const excluirGrupo = (nomeBase, turno) => {
-    Alert.alert('Atenção', `Excluir todas as turmas de ${nomeBase} (${turno})?`, [
+    Alert.alert('Atenção', `Excluir todos os semestres de ${nomeBase} (${turno})?`, [
       { text: 'Não' },
       {
         text: 'Sim',
@@ -208,17 +322,73 @@ export default function GerenciarTurmas({ onBack }) {
     ]);
   };
 
+  const toggleGrupoSelecionado = (chave) => {
+    setGruposSelecionados((prev) =>
+      prev.includes(chave) ? prev.filter((x) => x !== chave) : [...prev, chave],
+    );
+  };
+
+  const excluirGruposSelecionados = () => {
+    if (gruposSelecionados.length === 0) {
+      return Alert.alert('Cursos', 'Selecione ao menos um curso.');
+    }
+    Alert.alert('Excluir cursos', `Excluir ${gruposSelecionados.length} curso(s) selecionado(s)?`, [
+      { text: 'Não' },
+      {
+        text: 'Sim',
+        onPress: async () => {
+          try {
+            const baseUrl = await getApiUrl();
+            const resultados = await Promise.all(
+              gruposSelecionados.map(async (chave) => {
+                const [nomeBase, turno] = chave.split('|');
+                const res = await fetch(`${baseUrl}/admin/turmas/GRUPO/deletar`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ nomeBase, periodo: turno }),
+                });
+                return res.json();
+              }),
+            );
+            const falha = resultados.find((r) => !r.success);
+            if (falha) {
+              return Alert.alert('Falha', falha.message || 'Algum curso não pôde ser excluído.');
+            }
+            setGruposSelecionados([]);
+            carregarDados();
+            Alert.alert('Sucesso', 'Cursos selecionados excluídos.');
+          } catch {
+            Alert.alert('Erro', 'Falha ao conectar com o servidor.');
+          }
+        },
+      },
+    ]);
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack}>
           <MaterialCommunityIcons name="arrow-left" size={30} color="#FFF" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Gestão de Turmas</Text>
+        <Text style={styles.headerTitle}>Gestão de Cursos</Text>
         <View style={{ width: 30 }} />
       </View>
 
       <ScrollView ref={scrollRef} style={styles.content}>
+        <View style={styles.resumoGrid}>
+          <View style={[styles.resumoCard, { borderLeftColor: '#1A4371' }]}>
+            <MaterialCommunityIcons name="folder-table" size={22} color="#1A4371" />
+            <Text style={styles.resumoNum}>{gruposTurma.length}</Text>
+            <Text style={styles.resumoLab}>Grupos</Text>
+          </View>
+          <View style={[styles.resumoCard, { borderLeftColor: '#B22222' }]}>
+            <MaterialCommunityIcons name="google-classroom" size={22} color="#B22222" />
+            <Text style={styles.resumoNum}>{turmas.length}</Text>
+            <Text style={styles.resumoLab}>Semestres</Text>
+          </View>
+        </View>
+
         <View style={styles.avisoLista}>
           <MaterialCommunityIcons name="account-alert-outline" size={22} color="#1A4371" style={{ marginRight: 10 }} />
           <Text style={styles.avisoListaTxt}>
@@ -230,7 +400,18 @@ export default function GerenciarTurmas({ onBack }) {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>{editandoId ? 'Editar Turma' : 'Gerar Novas Turmas'}</Text>
+          <View style={styles.cardHeader}>
+            <View>
+              <Text style={styles.cardEyebrow}>Cursos em lote</Text>
+              <Text style={styles.cardTitle}>{editandoId ? 'Editar curso' : 'Gerar curso por semestres'}</Text>
+            </View>
+            <View style={styles.statusPill}>
+              <Text style={styles.statusPillText}>{editandoId ? 'Editando' : 'Lote'}</Text>
+            </View>
+          </View>
+          <Text style={styles.helperText}>
+            Informe o nome base e escolha se o curso será dividido por semestres ou bimestres.
+          </Text>
 
           <TextInput
             style={styles.input}
@@ -247,17 +428,37 @@ export default function GerenciarTurmas({ onBack }) {
             ))}
           </View>
 
-          <Text style={styles.label}>Quantidade de Semestres:</Text>
+          <Text style={styles.label}>Divisão do curso:</Text>
+          <View style={styles.row}>
+            {[
+              { key: 'semestre', label: 'Semestres' },
+              { key: 'bimestre', label: 'Bimestres' },
+            ].map((op) => (
+              <TouchableOpacity
+                key={op.key}
+                style={[styles.miniBtn, tipoDivisaoCurso === op.key && styles.btnActive]}
+                onPress={() => setTipoDivisaoCurso(op.key)}
+              >
+                <Text style={{ color: tipoDivisaoCurso === op.key ? '#FFF' : '#333' }}>{op.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.label}>Quantidade de {tipoDivisaoCurso === 'bimestre' ? 'Bimestres' : 'Semestres'}:</Text>
           <View style={styles.pickerBox}>
             <Picker selectedValue={numSemestres} onValueChange={(v) => setNumSemestres(v)}>
               {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
-                <Picker.Item key={n} label={`${n} Semestre(s)`} value={n} />
+                <Picker.Item
+                  key={n}
+                  label={`${n} ${tipoDivisaoCurso === 'bimestre' ? 'Bimestre(s)' : 'Semestre(s)'}`}
+                  value={n}
+                />
               ))}
             </Picker>
           </View>
 
           <TouchableOpacity style={styles.btnSalvar} onPress={salvarTurmas}>
-            <Text style={styles.btnSalvarText}>{editandoId ? 'SALVAR ALTERAÇÃO' : 'CRIAR EM LOTE'}</Text>
+            <Text style={styles.btnSalvarText}>{editandoId ? 'SALVAR ALTERAÇÃO' : 'CRIAR CURSO'}</Text>
           </TouchableOpacity>
 
           {editandoId && (
@@ -265,6 +466,7 @@ export default function GerenciarTurmas({ onBack }) {
               onPress={() => {
                 setEditandoId(null);
                 setNomeTurma('');
+                setTipoDivisaoCurso('semestre');
               }}
               style={{ marginTop: 15, alignItems: 'center' }}
             >
@@ -273,34 +475,47 @@ export default function GerenciarTurmas({ onBack }) {
           )}
         </View>
 
-        <Text style={styles.subTitulo}>Grupos de Turmas</Text>
+        <Text style={styles.subTitulo}>Cursos cadastrados</Text>
+        {gruposSelecionados.length > 0 ? (
+          <TouchableOpacity style={styles.btnExcluirLote} onPress={excluirGruposSelecionados}>
+            <MaterialCommunityIcons name="trash-can-outline" size={18} color="#FFF" />
+            <Text style={styles.btnExcluirLoteTxt}>Excluir {gruposSelecionados.length} selecionado(s)</Text>
+          </TouchableOpacity>
+        ) : null}
 
         {loading && turmas.length === 0 ? <ActivityIndicator size="large" color="#a52514" style={{ marginTop: 20 }} /> : null}
 
-        {Array.from(new Set(turmas.map((t) => `${t.nome_turma.split(' - ')[0]}|${t.periodo}`)))
-          .sort()
-          .map((chave) => {
+        {gruposTurma.map((chave) => {
             const [nomeB, turno] = chave.split('|');
             const subs = turmas.filter((t) => t.nome_turma.startsWith(nomeB) && t.periodo === turno);
             const estaAberto = grupoAberto === chave;
+            const unidadeGrupo = unidadePorNome(subs[0]?.nome_turma);
 
             return (
-              <View key={chave} style={styles.itemGrupoContainer}>
+              <View key={chave} style={[styles.itemGrupoContainer, gruposSelecionados.includes(chave) && styles.itemGrupoSelecionado]}>
                 <TouchableOpacity style={styles.itemLista} onPress={() => setGrupoAberto(estaAberto ? null : chave)}>
+                  <TouchableOpacity onPress={() => toggleGrupoSelecionado(chave)} style={{ marginRight: 10 }}>
+                    <MaterialCommunityIcons
+                      name={gruposSelecionados.includes(chave) ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                      size={23}
+                      color={gruposSelecionados.includes(chave) ? '#B22222' : '#78909C'}
+                    />
+                  </TouchableOpacity>
                   <View style={styles.iconCircle}>
                     <MaterialCommunityIcons name={estaAberto ? 'folder-open' : 'folder-table'} size={24} color="#FFF" />
                   </View>
                   <View style={{ flex: 1, marginLeft: 15 }}>
                     <Text style={styles.itemNome}>{nomeB}</Text>
-                    <Text style={styles.itemSub}>{turno} | {subs.length} semestres</Text>
+                    <Text style={styles.itemSub}>{subs.length} {unidadeGrupo === 'bimestre' ? 'bimestres' : 'semestres'}</Text>
                   </View>
 
                   <TouchableOpacity
                     onPress={() => {
                       setEditandoId(subs[0].id);
-                      setNomeTurma(nomeB);
+                      setNomeTurma(nomeCursoSemTurno(nomeB));
                       setPeriodo(turno);
                       setNumSemestres(subs.length);
+                      setTipoDivisaoCurso(unidadeGrupo);
 
                       setNomeAntigoSalvo(nomeB);
                       setPeriodoOriginal(turno);
@@ -326,14 +541,32 @@ export default function GerenciarTurmas({ onBack }) {
                             <MaterialCommunityIcons name="circle-small" size={20} color="#1A4371" />
                             <Text style={styles.subItemText}>{s.nome_turma}</Text>
                           </View>
-                          <TouchableOpacity
-                            style={styles.btnAlunosTurma}
-                            onPress={() => abrirModalAlunos(s)}
-                            accessibilityLabel="Editar alunos desta turma"
-                          >
-                            <MaterialCommunityIcons name="account-group-outline" size={20} color="#1A4371" />
-                            <Text style={styles.btnAlunosTurmaTxt}>Alunos</Text>
-                          </TouchableOpacity>
+                          <View style={styles.subItemAcoes}>
+                            <TouchableOpacity
+                              style={[styles.btnAcaoTurma, styles.btnGradeTurma]}
+                              onPress={() => onAbrirGrade?.(s)}
+                              accessibilityLabel="Editar grade curricular deste semestre"
+                            >
+                              <MaterialCommunityIcons name="table-account" size={19} color="#2E7D32" />
+                              <Text style={[styles.btnAcaoTurmaTxt, styles.btnGradeTurmaTxt]}>Grade</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.btnAcaoTurma, styles.btnProfessorTurma]}
+                              onPress={() => abrirModalProfessores(s)}
+                              accessibilityLabel="Editar professores deste semestre"
+                            >
+                              <MaterialCommunityIcons name="account-tie-outline" size={19} color="#6A1B9A" />
+                              <Text style={[styles.btnAcaoTurmaTxt, styles.btnProfessorTurmaTxt]}>Prof.</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.btnAcaoTurma}
+                              onPress={() => abrirModalAlunos(s)}
+                              accessibilityLabel="Editar alunos deste semestre"
+                            >
+                              <MaterialCommunityIcons name="account-group-outline" size={19} color="#1A4371" />
+                              <Text style={styles.btnAcaoTurmaTxt}>Alunos</Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
                       ))}
                   </View>
@@ -347,15 +580,14 @@ export default function GerenciarTurmas({ onBack }) {
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitulo}>Alunos da turma</Text>
+              <Text style={styles.modalTitulo}>Alunos do semestre</Text>
               <TouchableOpacity onPress={() => setModalAlunosVisivel(false)} hitSlop={12}>
                 <MaterialCommunityIcons name="close" size={26} color="#333" />
               </TouchableOpacity>
             </View>
             <Text style={styles.modalSub}>{turmaAlunosPayload?.nome_turma || ''}</Text>
             <Text style={styles.modalAjuda}>
-              Marque os alunos que pertencem a esta turma. Desmarcados saem apenas desta turma (ficam sem vínculo se não
-              estiverem em outra). Ao marcar aluno de outra turma, ele é movido para esta.
+              Marque os alunos que pertencem a este semestre. Desmarcados saem apenas deste vínculo. Ao marcar aluno de outro semestre, ele é movido para este.
             </Text>
 
             <TextInput
@@ -401,6 +633,63 @@ export default function GerenciarTurmas({ onBack }) {
           </View>
         </View>
       </Modal>
+
+      <Modal visible={modalProfessoresVisivel} animationType="slide" transparent onRequestClose={() => setModalProfessoresVisivel(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitulo}>Professores do curso</Text>
+              <TouchableOpacity onPress={() => setModalProfessoresVisivel(false)} hitSlop={12}>
+                <MaterialCommunityIcons name="close" size={26} color="#333" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalSub}>{turmaProfessoresPayload?.nome_turma || ''}</Text>
+            <Text style={styles.modalAjuda}>
+              Marque os professores que lecionam neste semestre/curso. As matérias da grade usam esse vínculo do curso.
+            </Text>
+
+            <TextInput
+              style={styles.inputBuscaModal}
+              placeholder="Buscar por nome, RA ou e-mail"
+              value={buscaProfessoresModal}
+              onChangeText={setBuscaProfessoresModal}
+              placeholderTextColor="#999"
+            />
+
+            {professoresLoading ? (
+              <ActivityIndicator size="large" color="#a52514" style={{ padding: 24 }} />
+            ) : (
+              <ScrollView style={styles.modalLista} keyboardShouldPersistTaps="handled">
+                {listaFiltradaProfessores.length === 0 ? (
+                  <Text style={styles.vazioListaModal}>Nenhum professor no sistema ou nada coincide com a busca.</Text>
+                ) : (
+                  listaFiltradaProfessores.map((p) => {
+                    const marcado = !!marcadosProfessores[p.id];
+                    return (
+                      <TouchableOpacity
+                        key={p.id}
+                        style={[styles.linhaCheck, marcado && styles.linhaCheckOn]}
+                        onPress={() => toggleMarcadoProfessor(p.id)}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons name={marcado ? 'checkbox-marked' : 'checkbox-blank-outline'} size={24} color="#1A4371" />
+                        <View style={{ flex: 1, marginLeft: 10 }}>
+                          <Text style={styles.linhaNome}>{p.nome}</Text>
+                          <Text style={styles.linhaRa}>RA {p.ra || '—'}{p.email ? ` · ${p.email}` : ''}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+              </ScrollView>
+            )}
+
+            <TouchableOpacity style={styles.modalBtnSalvar} onPress={salvarProfessoresTurma} disabled={salvandoProfessores || professoresLoading}>
+              {salvandoProfessores ? <ActivityIndicator color="#FFF" /> : <Text style={styles.modalBtnSalvarTxt}>Guardar professores</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -418,6 +707,10 @@ const styles = StyleSheet.create({
   },
   headerTitle: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   content: { flex: 1, padding: 15 },
+  resumoGrid: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  resumoCard: { flex: 1, backgroundColor: '#FFF', borderRadius: 14, padding: 12, borderLeftWidth: 4, elevation: 2 },
+  resumoNum: { fontSize: 22, fontWeight: 'bold', color: '#263238', marginTop: 6 },
+  resumoLab: { fontSize: 11, color: '#78909C', fontWeight: '700' },
   avisoLista: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -429,8 +722,13 @@ const styles = StyleSheet.create({
     borderColor: '#90CAF9',
   },
   avisoListaTxt: { flex: 1, fontSize: 12, color: '#01579B', lineHeight: 18 },
-  card: { backgroundColor: '#FFF', padding: 20, borderRadius: 15, elevation: 3, marginBottom: 25 },
-  cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 15 },
+  card: { backgroundColor: '#FFF', padding: 20, borderRadius: 18, elevation: 3, marginBottom: 25 },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 },
+  cardEyebrow: { color: '#1A4371', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 },
+  cardTitle: { fontSize: 20, fontWeight: 'bold', color: '#263238', marginTop: 2 },
+  statusPill: { backgroundColor: '#E3F2FD', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  statusPillText: { color: '#1A4371', fontSize: 11, fontWeight: '800' },
+  helperText: { color: '#78909C', fontSize: 13, lineHeight: 18, marginBottom: 14 },
   label: { fontSize: 14, color: '#666', marginBottom: 5, fontWeight: 'bold' },
   input: {
     backgroundColor: '#F9F9F9',
@@ -453,6 +751,8 @@ const styles = StyleSheet.create({
   pickerBox: { backgroundColor: '#F9F9F9', borderRadius: 10, borderWidth: 1, borderColor: '#EEE', marginBottom: 15 },
   btnSalvar: { backgroundColor: '#a52514', padding: 18, borderRadius: 10, alignItems: 'center', marginTop: 10 },
   btnSalvarText: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
+  btnExcluirLote: { backgroundColor: '#B22222', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  btnExcluirLoteTxt: { color: '#FFF', fontWeight: 'bold', marginLeft: 7 },
   subTitulo: { fontSize: 16, fontWeight: 'bold', color: '#666', marginBottom: 10, marginLeft: 5 },
   itemGrupoContainer: {
     backgroundColor: '#FFF',
@@ -461,6 +761,7 @@ const styles = StyleSheet.create({
     elevation: 1,
     overflow: 'hidden',
   },
+  itemGrupoSelecionado: { borderWidth: 1, borderColor: '#B22222', backgroundColor: '#FFF8F8' },
   itemLista: { padding: 15, flexDirection: 'row', alignItems: 'center' },
   iconCircle: { backgroundColor: '#a52514', padding: 8, borderRadius: 10 },
   itemNome: { fontSize: 16, fontWeight: 'bold', color: '#333' },
@@ -476,16 +777,21 @@ const styles = StyleSheet.create({
   },
   subItemInfo: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 },
   subItemText: { fontSize: 14, color: '#555', flexShrink: 1 },
-  btnAlunosTurma: {
+  subItemAcoes: { flexDirection: 'row', alignItems: 'center', marginLeft: 8 },
+  btnAcaoTurma: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 6,
     paddingHorizontal: 10,
     backgroundColor: '#E8EAF6',
     borderRadius: 8,
-    marginLeft: 8,
+    marginLeft: 6,
   },
-  btnAlunosTurmaTxt: { marginLeft: 6, fontSize: 13, fontWeight: 'bold', color: '#1A4371' },
+  btnGradeTurma: { backgroundColor: '#E8F5E9' },
+  btnAcaoTurmaTxt: { marginLeft: 5, fontSize: 12, fontWeight: 'bold', color: '#1A4371' },
+  btnGradeTurmaTxt: { color: '#2E7D32' },
+  btnProfessorTurma: { backgroundColor: '#F3E5F5' },
+  btnProfessorTurmaTxt: { color: '#6A1B9A' },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',

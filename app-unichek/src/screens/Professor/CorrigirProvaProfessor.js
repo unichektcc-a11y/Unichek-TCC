@@ -20,6 +20,103 @@ import { getApiUrl } from '../../config/api';
 import { lerJsonResposta } from '../../utils/fetchJson';
 import { GabaritoOficialVersusLeitura, leiturasFromOmrQuestoes } from '../../components/OmrGabaritoPreview';
 
+const LETRAS_ALT_MANUAL = ['A', 'B', 'C', 'D', 'E'];
+
+function questoesComLeiturasManuais(questoesOmr, leiturasArr, gabaritoOficial) {
+  if (!Array.isArray(questoesOmr) || !Array.isArray(leiturasArr) || !leiturasArr.length) {
+    return questoesOmr;
+  }
+  return questoesOmr.map((q, i) => {
+    const ord = Number(q.ordem) || i + 1;
+    const idx = ord - 1;
+    const leRaw = leiturasArr[idx];
+    if (leRaw === undefined) return q;
+    const leitura =
+      leRaw === '?' ? '?' : String(leRaw).trim().toUpperCase().charAt(0);
+    const gab = String(q.gabarito || gabaritoOficial[idx] || '')
+      .trim()
+      .toUpperCase()
+      .charAt(0);
+    const leituraValida = leitura !== '?' && LETRAS_ALT_MANUAL.includes(leitura);
+    const acertou = leituraValida && leitura === gab;
+    return {
+      ...q,
+      leitura,
+      certeza: true,
+      acertou,
+      alerta_multi_marca: false,
+      revisao_manual: true,
+    };
+  });
+}
+
+function calcularNotaDeQuestoes(questoes) {
+  const n = questoes?.length || 0;
+  if (!n) return { nota: 0, acertos: 0 };
+  const acertos = questoes.filter((q) => q.acertou).length;
+  return { nota: Math.round((acertos / n) * 1000) / 100, acertos };
+}
+
+function fmtNotaSlider(v) {
+  return Number(v).toFixed(1).replace('.', ',');
+}
+
+function clampNota(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(Math.min(10, Math.max(0, n)) * 10) / 10;
+}
+
+/** Controle de nota 0–10 sem dependência nativa (funciona em Expo Go / web). */
+function NotaControleManual({ valor, onChange }) {
+  const v = clampNota(valor);
+  const menos = () => onChange(clampNota(v - 0.5));
+  const mais = () => onChange(clampNota(v + 0.5));
+  return (
+    <View style={styles.notaControleRow}>
+      <TouchableOpacity style={styles.notaControleBtn} onPress={menos} accessibilityLabel="Diminuir nota">
+        <MaterialCommunityIcons name="minus" size={28} color="#1A237E" />
+      </TouchableOpacity>
+      <View style={styles.notaControleCentro}>
+        <Text style={styles.sliderNotaValor}>{fmtNotaSlider(v)}</Text>
+        <Text style={styles.notaControleSub}>/ 10</Text>
+      </View>
+      <TouchableOpacity style={styles.notaControleBtn} onPress={mais} accessibilityLabel="Aumentar nota">
+        <MaterialCommunityIcons name="plus" size={28} color="#1A237E" />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+/** Bolhas A–E tocáveis para correção manual questão a questão. */
+function EditorLeituraQuestao({ ordem, leituraAtual, onEscolher }) {
+  const atual = String(leituraAtual ?? '?').trim().toUpperCase().charAt(0);
+  return (
+    <View style={styles.editorBolhasRow}>
+      {LETRAS_ALT_MANUAL.map((L) => {
+        const sel = atual === L;
+        return (
+          <TouchableOpacity
+            key={L}
+            style={[styles.editorBolha, sel && styles.editorBolhaSel]}
+            onPress={() => onEscolher(ordem, L)}
+            accessibilityLabel={`Questão ${ordem}, alternativa ${L}`}
+          >
+            <Text style={[styles.editorBolhaTxt, sel && styles.editorBolhaTxtSel]}>{L}</Text>
+          </TouchableOpacity>
+        );
+      })}
+      <TouchableOpacity
+        style={[styles.editorBolha, styles.editorBolhaInc, atual === '?' && styles.editorBolhaSelInc]}
+        onPress={() => onEscolher(ordem, '?')}
+        accessibilityLabel={`Questão ${ordem}, sem marcação`}
+      >
+        <Text style={[styles.editorBolhaTxt, atual === '?' && styles.editorBolhaTxtInc]}>?</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 /** Limite compatível com a API (~1 MB em base64 nas imagens extras do PDF). */
 const LIMITE_CHARS_IMG_PDF_EXTRAS = 1_350_000;
 
@@ -221,12 +318,43 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   const [liveOmrPollErro, setLiveOmrPollErro] = useState(null);
   /** Indica envio da prévia em curso (não bloqueia o obturador). */
   const [liveOmrEnviando, setLiveOmrEnviando] = useState(false);
-  /** Figura opcional no PDF entre gabaritos e lista detalhada + por questão (entre texto e gabarito). */
+  /** Figura opcional no PDF entre gabaritos e lista detalhada das questões. */
   const [imagemPdfMeio, setImagemPdfMeio] = useState(null); // { uri, dataUrl }
-  const [imgQuestoesPdf, setImgQuestoesPdf] = useState({}); // ordem string -> dataUrl
+  /** auto | manual — revisão após análise OMR */
+  const [modoRevisao, setModoRevisao] = useState('auto');
+  const [leiturasManuais, setLeiturasManuais] = useState(null);
+  const [notaSlider, setNotaSlider] = useState(0);
+  /** Quando true, a nota vem do slider e não só da contagem de acertos. */
+  const [notaSliderOverride, setNotaSliderOverride] = useState(false);
+  /** Prazo de substituição (mesmo dia da publicação). */
+  const [statusCorrecao, setStatusCorrecao] = useState(null);
+  const [statusCorrecaoLoad, setStatusCorrecaoLoad] = useState(false);
 
   const pid = numId(user?.id);
   const pidOk = Number.isFinite(pid);
+
+  const carregarStatusCorrecao = useCallback(async () => {
+    const tid = numId(turmaSel?.id);
+    const idProva = numId(provaSel?.id);
+    const aid = numId(alunoSel?.id);
+    if (!pidOk || !Number.isFinite(tid) || !Number.isFinite(idProva) || !Number.isFinite(aid)) {
+      setStatusCorrecao(null);
+      return;
+    }
+    setStatusCorrecaoLoad(true);
+    try {
+      const baseUrl = await getApiUrl();
+      const res = await fetch(
+        `${baseUrl}/professor/${pid}/turmas/${tid}/provas/${idProva}/correcao-omr-aluno/${aid}`,
+      );
+      const { data } = await lerJsonResposta(res);
+      setStatusCorrecao(data?.success ? data : null);
+    } catch {
+      setStatusCorrecao(null);
+    } finally {
+      setStatusCorrecaoLoad(false);
+    }
+  }, [pid, pidOk, turmaSel?.id, provaSel?.id, alunoSel?.id]);
 
   const carregarTurmas = useCallback(async () => {
     if (!pidOk) return;
@@ -334,11 +462,40 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     };
   }, [pid, pidOk, provaSel?.id]);
 
+  useEffect(() => {
+    void carregarStatusCorrecao();
+  }, [carregarStatusCorrecao]);
+
+  const resultadoComManual = useMemo(() => {
+    if (!ultimoResultado?.questoes?.length) return ultimoResultado;
+    if (modoRevisao !== 'manual' && !notaSliderOverride) return ultimoResultado;
+    if (!leiturasManuais?.length && !notaSliderOverride) return ultimoResultado;
+    const questoesAjust = questoesComLeiturasManuais(
+      ultimoResultado.questoes,
+      leiturasManuais,
+      gabaritoOficial,
+    );
+    const { nota: notaCalc, acertos } = calcularNotaDeQuestoes(questoesAjust);
+    const notaFinal = notaSliderOverride ? notaSlider : notaCalc;
+    const n = questoesAjust.length;
+    return {
+      ...ultimoResultado,
+      questoes: questoesAjust,
+      acertos,
+      nota_zero_dez: notaFinal,
+      nota_confiavel_zero_dez: notaFinal,
+      total_leituras_confiaveis: n,
+      acertos_leituras_confiaveis: acertos,
+      revisao_manual_preview: true,
+    };
+  }, [ultimoResultado, leiturasManuais, gabaritoOficial, notaSlider, notaSliderOverride, modoRevisao]);
+
   const leituraNaFoto = useMemo(() => {
     const len = gabaritoOficial.length;
     if (!len) return { leituras: [], certezas: [] };
-    return leiturasFromOmrQuestoes(ultimoResultado?.questoes, len);
-  }, [gabaritoOficial, ultimoResultado]);
+    const base = resultadoComManual?.questoes ?? ultimoResultado?.questoes;
+    return leiturasFromOmrQuestoes(base, len);
+  }, [gabaritoOficial, resultadoComManual, ultimoResultado]);
 
   const liveOmrPreviewUri = useMemo(() => {
     const p = liveOmrResult?.omr_preview;
@@ -355,16 +512,85 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     });
   }, [alunos, filtroAluno]);
 
-  const analiseJaFeitaSemGravar =
+  const temResultadoAnalise =
     ultimoResultado?.success === true &&
-    ultimoResultado?.gravado !== true &&
-    Array.isArray(ultimoResultado?.questoes);
+    Array.isArray(ultimoResultado?.questoes) &&
+    ultimoResultado.questoes.length > 0;
+
+  /** Compatível com trechos que só escondiam UI após gravar — agora permite editar e sobrescrever. */
+  const analiseJaFeitaSemGravar = temResultadoAnalise;
+
+  const bloqueadoSubstituicao =
+    statusCorrecao?.existe === true && statusCorrecao?.pode_substituir_hoje === false;
+
+  const podePublicarCorrecao = temResultadoAnalise && !bloqueadoSubstituicao;
 
   useEffect(() => {
     setUltimoResultado(null);
     setImagemPdfMeio(null);
-    setImgQuestoesPdf({});
+    setModoRevisao('auto');
+    setLeiturasManuais(null);
+    setNotaSliderOverride(false);
   }, [fotoUri]);
+
+  useEffect(() => {
+    if (!ultimoResultado?.questoes?.length) {
+      setLeiturasManuais(null);
+      setModoRevisao('auto');
+      setNotaSliderOverride(false);
+      return;
+    }
+    const { leituras } = leiturasFromOmrQuestoes(ultimoResultado.questoes, ultimoResultado.questoes.length);
+    setLeiturasManuais(leituras);
+    const { nota } = calcularNotaDeQuestoes(ultimoResultado.questoes);
+    setNotaSlider(
+      ultimoResultado.nota_confiavel_zero_dez != null
+        ? Number(ultimoResultado.nota_confiavel_zero_dez)
+        : ultimoResultado.nota_zero_dez != null
+          ? Number(ultimoResultado.nota_zero_dez)
+          : nota,
+    );
+    setNotaSliderOverride(false);
+    setModoRevisao('auto');
+  }, [ultimoResultado?.questoes, ultimoResultado?.gravado]);
+
+  const escolherLeituraManual = useCallback(
+    (ordem, letra) => {
+      setLeiturasManuais((prev) => {
+        const len = gabaritoOficial.length || ultimoResultado?.questoes?.length || 0;
+        const arr = Array.isArray(prev) && prev.length === len ? [...prev] : Array.from({ length: len }, () => '?');
+        const idx = Number(ordem) - 1;
+        if (idx >= 0 && idx < arr.length) arr[idx] = letra;
+        const questoesTmp = questoesComLeiturasManuais(ultimoResultado?.questoes || [], arr, gabaritoOficial);
+        const { nota } = calcularNotaDeQuestoes(questoesTmp);
+        if (!notaSliderOverride) setNotaSlider(nota);
+        return arr;
+      });
+    },
+    [gabaritoOficial, ultimoResultado?.questoes, notaSliderOverride],
+  );
+
+  const revisaoManualParaApi = useMemo(() => {
+    if (!analiseJaFeitaSemGravar || !leiturasManuais?.length) return null;
+    if (modoRevisao !== 'manual' && !notaSliderOverride) return null;
+    return {
+      leituras: leiturasManuais,
+      nota_zero_dez: clampNota(notaSlider),
+    };
+  }, [analiseJaFeitaSemGravar, leiturasManuais, modoRevisao, notaSliderOverride, notaSlider]);
+
+  const ativarModoManual = useCallback(() => {
+    const qs = ultimoResultado?.questoes;
+    if (!qs?.length) return;
+    const n = qs.length;
+    const { leituras } = leiturasFromOmrQuestoes(qs, n);
+    setLeiturasManuais(leituras);
+    const ajust = questoesComLeiturasManuais(qs, leituras, gabaritoOficial);
+    const { nota } = calcularNotaDeQuestoes(ajust);
+    setNotaSlider(nota);
+    setNotaSliderOverride(false);
+    setModoRevisao('manual');
+  }, [ultimoResultado?.questoes, gabaritoOficial]);
 
   const escolherImagemPdfMeio = useCallback(async () => {
     try {
@@ -395,45 +621,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     }
   }, []);
 
-  const escolherImagemQuestaoPdf = useCallback(async (ordem) => {
-    try {
-      const r = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        quality: 0.72,
-        base64: true,
-      });
-      if (r.canceled) return;
-      const a = r.assets[0];
-      const mime = a.mimeType && String(a.mimeType).startsWith('image/') ? a.mimeType : 'image/jpeg';
-      if (!a.base64) {
-        Alert.alert('Imagem', 'Não foi possível processar o arquivo.');
-        return;
-      }
-      const dataUrl = `data:${mime};base64,${a.base64}`;
-      if (dataUrl.length > LIMITE_CHARS_IMG_PDF_EXTRAS) {
-        Alert.alert(
-          'Imagem grande demais',
-          'Use uma imagem menor (limite ~1 MB em base64 por figura extra).',
-        );
-        return;
-      }
-      setImgQuestoesPdf((prev) => ({ ...prev, [String(ordem)]: dataUrl }));
-    } catch (e) {
-      Alert.alert('Imagem', e?.message || 'Falha ao abrir a galeria.');
-    }
-  }, []);
-
-  const removerImagemQuestaoPdf = useCallback((ordem) => {
-    setImgQuestoesPdf((prev) => {
-      const n = { ...prev };
-      delete n[String(ordem)];
-      return n;
-    });
-  }, []);
-
   const postOmrTesteJson = useCallback(
-    async (base64SemPrefixo, mime) => {
+    async (base64SemPrefixo, mime, opts = {}) => {
       const idProva = numId(provaSel?.id);
       if (!pidOk || !Number.isFinite(idProva)) {
         throw new Error('Escolha uma prova na tela principal.');
@@ -441,10 +630,16 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       const baseUrl = await getApiUrl();
       const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
       const mimeFix = mime && String(mime).startsWith('image/') ? mime : 'image/jpeg';
+      const payload = { imagem: `data:${mimeFix};base64,${base64SemPrefixo}` };
+      if (opts.usar_ia === false) payload.usar_ia = false;
+      else if (opts.usar_ia === true || opts.forcar_ia) {
+        payload.usar_ia = true;
+        if (opts.forcar_ia) payload.forcar_ia = true;
+      }
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ imagem: `data:${mimeFix};base64,${base64SemPrefixo}` }),
+        body: JSON.stringify(payload),
       });
       const raw = await res.text();
       let data = {};
@@ -487,7 +682,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       });
       const b64 = photo?.base64;
       if (!b64) return;
-      const data = await postOmrTesteJson(b64, photo?.mimeType || 'image/jpeg');
+      const data = await postOmrTesteJson(b64, photo?.mimeType || 'image/jpeg', { usar_ia: false });
       setLiveOmrResult(data);
       setLiveOmrPollErro(null);
     } catch (e) {
@@ -570,10 +765,10 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     try {
       let data;
       if (fotoBase64) {
-        data = await postOmrTesteJson(fotoBase64, fotoMime);
+        data = await postOmrTesteJson(fotoBase64, fotoMime, { usar_ia: true });
       } else {
         const baseUrl = await getApiUrl();
-        const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
+        const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste?usar_ia=true`;
         const form = new FormData();
         const nomeArq = fotoUri.split('/').pop() || 'cartao.jpg';
         const ext = fotoMime === 'image/png' ? 'png' : 'jpg';
@@ -623,11 +818,15 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       Alert.alert('Atenção', 'Escolha o aluno que fez esta prova.');
       return;
     }
-    if (ultimoResultado?.gravado) {
-      Alert.alert('Já registrado', 'Esta sessão já foi enviada ao aluno. Troque a foto ou o aluno para registrar outra.');
+    if (bloqueadoSubstituicao) {
+      Alert.alert(
+        'Prazo encerrado',
+        statusCorrecao?.mensagem ||
+          'Esta correção só pode ser alterada no mesmo dia em que foi publicada.',
+      );
       return;
     }
-    if (!analiseJaFeitaSemGravar) {
+    if (!temResultadoAnalise) {
       Alert.alert(
         'Analise primeiro',
         'Use «Analisar gabarito» para conferir a leitura antes de registrar a nota no sistema.',
@@ -643,19 +842,14 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
 
       const extrasPayload = {};
       if (imagemPdfMeio?.dataUrl) extrasPayload.imagem_pdf_meio = imagemPdfMeio.dataUrl;
-      const porOrdem = {};
-      Object.entries(imgQuestoesPdf).forEach(([k, v]) => {
-        if (typeof v === 'string' && /^data:image\//i.test(v) && v.length <= LIMITE_CHARS_IMG_PDF_EXTRAS) {
-          porOrdem[k] = v;
-        }
-      });
-      if (Object.keys(porOrdem).length) extrasPayload.imagens_por_ordem = porOrdem;
 
       if (fotoBase64) {
         const mimeFix = fotoMime && String(fotoMime).startsWith('image/') ? fotoMime : 'image/jpeg';
         const bodyJson = {
           imagem: `data:${mimeFix};base64,${fotoBase64}`,
+          usar_ia: true,
           ...extrasPayload,
+          ...(revisaoManualParaApi ? { revisao_manual: revisaoManualParaApi } : {}),
         };
         const res = await fetch(url, {
           method: 'POST',
@@ -670,6 +864,9 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           return;
         }
         if (!data.success) {
+          if (data.codigo === 'correcao_fora_do_prazo' || res.status === 403) {
+            void carregarStatusCorrecao();
+          }
           Alert.alert('Correção', data.message || `Erro HTTP ${res.status}`);
           return;
         }
@@ -682,8 +879,14 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           name: nomeArq.includes('.') ? nomeArq : `cartao.${ext}`,
           type: fotoMime || 'image/jpeg',
         });
-        if (Object.keys(extrasPayload).length) {
-          form.append('extras', JSON.stringify(extrasPayload));
+        form.append('usar_ia', 'true');
+        const extrasForm = { ...extrasPayload };
+        if (revisaoManualParaApi) {
+          extrasForm.revisao_manual = revisaoManualParaApi;
+          form.append('revisao_manual', JSON.stringify(revisaoManualParaApi));
+        }
+        if (Object.keys(extrasForm).length) {
+          form.append('extras', JSON.stringify(extrasForm));
         }
         const res = await fetch(url, { method: 'POST', body: form });
         const raw = await res.text();
@@ -694,13 +897,26 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           return;
         }
         if (!data.success) {
+          if (data.codigo === 'correcao_fora_do_prazo' || res.status === 403) {
+            void carregarStatusCorrecao();
+          }
           Alert.alert('Correção', data.message || `Erro HTTP ${res.status}`);
           return;
         }
       }
       setUltimoResultado(data);
+      void carregarStatusCorrecao();
       if (data.gravado) {
-        Alert.alert('Salvo', 'Nota e gabarito ficam disponíveis para o aluno na área dele.');
+        const subst = data.correcao_substituida;
+        let msg = subst
+          ? 'Correção anterior deste aluno nesta prova foi substituída. O aluno vê a nota e o gabarito atualizados.'
+          : 'Nota e gabarito ficam disponíveis para o aluno na área dele.';
+        if (data.revisao_manual_aplicada) {
+          msg = subst
+            ? 'Correção manual aplicada e registro anterior substituído.'
+            : 'Correção manual aplicada. O aluno já pode consultar.';
+        }
+        Alert.alert(subst ? 'Atualizado' : 'Salvo', msg);
       }
     } catch (e) {
       Alert.alert('Erro', e?.message || 'Falha ao enviar a imagem.');
@@ -891,6 +1107,38 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
             <Text style={styles.hint}>Primeiro escolha uma turma para listar provas e alunos.</Text>
           )}
 
+          {alunoSel && provaSel && statusCorrecaoLoad ? (
+            <ActivityIndicator style={{ marginVertical: 8 }} color={blueTheme.secondary} />
+          ) : null}
+          {alunoSel && provaSel && !statusCorrecaoLoad && statusCorrecao?.existe ? (
+            <View
+              style={[
+                styles.prazoBloqueioBox,
+                statusCorrecao.pode_substituir_hoje && styles.prazoOkBox,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name={statusCorrecao.pode_substituir_hoje ? 'calendar-check' : 'lock-clock'}
+                size={22}
+                color={statusCorrecao.pode_substituir_hoje ? '#1565C0' : '#C62828'}
+              />
+              <Text
+                style={[
+                  styles.prazoBloqueioTxt,
+                  statusCorrecao.pode_substituir_hoje && styles.prazoOkTxt,
+                ]}
+              >
+                {statusCorrecao.mensagem ||
+                  (statusCorrecao.pode_substituir_hoje
+                    ? 'Correção publicada hoje — ainda pode substituir até o fim do dia.'
+                    : 'Correção já publicada — substituição não permitida após o dia da publicação.')}
+                {statusCorrecao.nota_zero_dez != null
+                  ? ` Nota: ${fmtNotaSlider(statusCorrecao.nota_zero_dez)}.`
+                  : ''}
+              </Text>
+            </View>
+          ) : null}
+
           {provaSel ? (
             <View style={styles.gabPrevCard}>
               <Text style={styles.gabPrevCardTit}>Gabarito (oficial × leitura desta foto)</Text>
@@ -900,11 +1148,16 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                 <GabaritoOficialVersusLeitura
                   oficial={gabaritoOficial}
                   leituras={
-                    Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0
+                    Array.isArray(resultadoComManual?.questoes) && resultadoComManual.questoes.length > 0
                       ? leituraNaFoto.leituras
-                      : undefined
+                      : Array.isArray(ultimoResultado?.questoes) && ultimoResultado.questoes.length > 0
+                        ? leituraNaFoto.leituras
+                        : undefined
                   }
                   certezas={leituraNaFoto.certezas}
+                  tituloDireita={
+                    modoRevisao === 'manual' ? 'Leitura (ajuste manual)' : 'Leitura na foto (app)'
+                  }
                   placeholderDireita="Depois que você analisar o gabarito (botão «Analisar gabarito»), aparece aqui o que foi lido nesta foto."
                 />
               ) : (
@@ -948,23 +1201,112 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
             )}
           </TouchableOpacity>
           <Text style={[styles.hint, { marginTop: -4, marginBottom: 14 }]}>
-            Confira na caixa Gabarito (oficial × leitura) e o resultado por questão logo abaixo. Depois de conferir,
-            registre ao aluno usando o botão «Salvar correção» ao final da leitura.
+            Confira na caixa Gabarito (oficial × leitura). Para ajustar nota ou marcações, use a aba{' '}
+            <Text style={{ fontWeight: 'bold', fontStyle: 'normal' }}>Corrigir manualmente</Text> após analisar.
+            Depois, salve com «Salvar correção para o aluno».
           </Text>
 
           {ultimoResultado && (
             <View style={styles.resultCard}>
               <Text style={styles.resultTit}>
-                {ultimoResultado.gravado ? 'Correção salva (visível ao aluno)' : 'Resultado da leitura'}
+                {ultimoResultado.gravado
+                  ? 'Correção publicada (pode substituir salvando de novo)'
+                  : 'Resultado da leitura'}
               </Text>
+              {bloqueadoSubstituicao ? (
+                <View style={styles.prazoBloqueioBox}>
+                  <MaterialCommunityIcons name="lock-clock" size={22} color="#C62828" />
+                  <Text style={styles.prazoBloqueioTxt}>
+                    {statusCorrecao?.mensagem ||
+                      'Correção já publicada em outro dia. Não é mais possível substituir a nota deste aluno nesta prova.'}
+                    {statusCorrecao?.nota_zero_dez != null
+                      ? ` Nota atual: ${fmtNotaSlider(statusCorrecao.nota_zero_dez)}.`
+                      : ''}
+                  </Text>
+                </View>
+              ) : statusCorrecao?.existe && statusCorrecao?.pode_substituir_hoje ? (
+                <Text style={styles.resultSubstituiHint}>
+                  Correção publicada hoje
+                  {statusCorrecao.data_correcao_formatada
+                    ? ` (${statusCorrecao.data_correcao_formatada})`
+                    : ''}
+                  . Você ainda pode substituir até o fim do dia — analise de novo e use «Atualizar correção».
+                </Text>
+              ) : null}
+
+              {ultimoResultado.leitura_ia_aplicada ? (
+                <View style={styles.iaBanner}>
+                  <MaterialCommunityIcons name="robot-outline" size={22} color="#1565C0" />
+                  <Text style={styles.iaBannerTxt}>
+                    {ultimoResultado.leitura_ia_modo === 'fallback'
+                      ? `Leitura assistida por IA (${ultimoResultado.leitura_ia_modelo || 'Gemini'}) em ${ultimoResultado.leitura_ia_questoes_ajustadas ?? 0} questão(ões) incertas do scanner.`
+                      : `Leitura por IA (${ultimoResultado.leitura_ia_modelo || 'Gemini'}) em todas as ${ultimoResultado.leitura_ia_questoes_ajustadas ?? ultimoResultado.total_questoes ?? 0} questões.`}{' '}
+                    Confira antes de salvar.
+                  </Text>
+                </View>
+              ) : ultimoResultado.leitura_ia_erro ? (
+                <View style={[styles.iaBanner, styles.iaBannerWarn]}>
+                  <MaterialCommunityIcons name="robot-off-outline" size={22} color="#E65100" />
+                  <Text style={styles.iaBannerTxt}>
+                    IA indisponível nesta análise: {ultimoResultado.leitura_ia_erro}
+                  </Text>
+                </View>
+              ) : null}
+
+              {analiseJaFeitaSemGravar && !bloqueadoSubstituicao ? (
+                <View style={styles.revisaoAbaWrap}>
+                  <TouchableOpacity
+                    style={[styles.revisaoAba, modoRevisao === 'auto' && styles.revisaoAbaSel]}
+                    onPress={() => setModoRevisao('auto')}
+                  >
+                    <MaterialCommunityIcons
+                      name="camera-outline"
+                      size={18}
+                      color={modoRevisao === 'auto' ? '#1A237E' : '#666'}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.revisaoAbaTxt, modoRevisao === 'auto' && styles.revisaoAbaTxtSel]}>
+                      Leitura automática
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.revisaoAba, modoRevisao === 'manual' && styles.revisaoAbaSel]}
+                    onPress={ativarModoManual}
+                  >
+                    <MaterialCommunityIcons
+                      name="gesture-tap"
+                      size={18}
+                      color={modoRevisao === 'manual' ? '#1A237E' : '#666'}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.revisaoAbaTxt, modoRevisao === 'manual' && styles.revisaoAbaTxtSel]}>
+                      Corrigir manualmente
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              {(() => {
+                const res = resultadoComManual || ultimoResultado;
+                return (
+                  <>
               <Text style={styles.resultNota}>
-                {ultimoResultado.nota_confiavel_zero_dez != null ? (
+                {modoRevisao === 'manual' || res.revisao_manual_preview ? (
+                  <>
+                    Nota para salvar:{' '}
+                    <Text style={styles.resultNotaDestaque}>
+                      {fmtNotaSlider(notaSliderOverride ? notaSlider : res.nota_confiavel_zero_dez ?? res.nota_zero_dez)}
+                    </Text>
+                    /10 — {res.acertos_leituras_confiaveis ?? res.acertos ?? 0}/
+                    {res.total_leituras_confiaveis ?? res.total_questoes ?? 0} acertos
+                    {notaSliderOverride ? ' (nota ajustada no controle)' : ''}
+                  </>
+                ) : res.nota_confiavel_zero_dez != null ? (
                   <>
                     Nota (0–10) só com leitura confiável:{' '}
-                    <Text style={styles.resultNotaDestaque}>{ultimoResultado.nota_confiavel_zero_dez}</Text>
+                    <Text style={styles.resultNotaDestaque}>{res.nota_confiavel_zero_dez}</Text>
                     {' — '}
-                    {ultimoResultado.acertos_leituras_confiaveis ?? 0}/
-                    {ultimoResultado.total_leituras_confiaveis ?? 0} acertos
+                    {res.acertos_leituras_confiaveis ?? 0}/{res.total_leituras_confiaveis ?? 0} acertos
                   </>
                 ) : (
                   <>
@@ -973,26 +1315,61 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                   </>
                 )}
               </Text>
-              {ultimoResultado.nota_zero_dez != null &&
-              ultimoResultado.nota_confiavel_zero_dez != null &&
-              (ultimoResultado.total_leituras_confiaveis ?? 0) < (ultimoResultado.total_questoes ?? 0) ? (
+              {modoRevisao !== 'manual' &&
+              !res.revisao_manual_preview &&
+              res.nota_zero_dez != null &&
+              res.nota_confiavel_zero_dez != null &&
+              (res.total_leituras_confiaveis ?? 0) < (res.total_questoes ?? 0) ? (
                 <Text style={styles.resultNotaSec}>
-                  Referência (todas as {ultimoResultado.total_questoes} questões, inclui incertas):{' '}
-                  {ultimoResultado.nota_zero_dez}/10 — {ultimoResultado.acertos ?? 0}/
-                  {ultimoResultado.total_questoes ?? 0} acertos
+                  Referência (todas as {res.total_questoes} questões, inclui incertas):{' '}
+                  {res.nota_zero_dez}/10 — {res.acertos ?? 0}/{res.total_questoes ?? 0} acertos
                 </Text>
               ) : null}
-              {(ultimoResultado.questoes_sem_marca_detectada ?? 0) > 0 ? (
+              {modoRevisao === 'manual' && analiseJaFeitaSemGravar ? (
+                <View style={styles.sliderNotaBox}>
+                  <Text style={styles.sliderNotaTit}>Nota final (0 a 10)</Text>
+                  <NotaControleManual
+                    valor={notaSlider}
+                    onChange={(v) => {
+                      setNotaSlider(v);
+                      setNotaSliderOverride(true);
+                    }}
+                  />
+                  <TouchableOpacity
+                    style={styles.sliderResetBtn}
+                    onPress={() => {
+                      const q = questoesComLeiturasManuais(
+                        ultimoResultado.questoes,
+                        leiturasManuais,
+                        gabaritoOficial,
+                      );
+                      const { nota } = calcularNotaDeQuestoes(q);
+                      setNotaSlider(nota);
+                      setNotaSliderOverride(false);
+                    }}
+                  >
+                    <Text style={styles.sliderResetTxt}>Recalcular pela marcação das questões</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.sliderNotaHint}>
+                    Toque em A–E (ou ?) em cada questão abaixo, ou arraste o controle para definir a nota que o aluno
+                    verá.
+                  </Text>
+                </View>
+              ) : null}
+              {(ultimoResultado.questoes_sem_marca_detectada ?? 0) > 0 && modoRevisao !== 'manual' ? (
                 <Text style={styles.resultLinhaAviso}>
                   {ultimoResultado.questoes_sem_marca_detectada} questão(ões) sem marca detectada (?).
                 </Text>
               ) : null}
-              {(ultimoResultado.questoes_multi_marca ?? 0) > 0 ? (
+              {(ultimoResultado.questoes_multi_marca ?? 0) > 0 && modoRevisao !== 'manual' ? (
                 <Text style={styles.resultLinhaAviso}>
                   {ultimoResultado.questoes_multi_marca} questão(ões) com possíveis múltiplas marcações — conferir
                   folha (tratadas como ?).
                 </Text>
               ) : null}
+                  </>
+                );
+              })()}
 
               {ultimoResultado.omr_preview?.retificado?.imagem ? (
                 <View style={styles.previewOmrWrap}>
@@ -1018,13 +1395,12 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                 <View style={styles.questoesWrap}>
                   <Text style={styles.questoesTit}>Por questão</Text>
 
-                  {!ultimoResultado.gravado && analiseJaFeitaSemGravar ? (
+                  {analiseJaFeitaSemGravar ? (
                     <View style={styles.pdfExtrasBox}>
                       <Text style={styles.pdfExtrasTit}>Figuras extras no gabarito corrigido (PDF)</Text>
                       <Text style={styles.pdfExtrasHint}>
                         A foto tirada/enviada aqui já entra automaticamente no PDF do aluno. Opcionalmente, adicione uma
-                        figura geral antes do detalhe das questões, ou uma figura por questão (entre o enunciado e o
-                        destaque da alternativa correta no PDF).
+                        figura geral antes do detalhe das questões.
                       </Text>
                       <TouchableOpacity style={styles.btnMiniOutline} onPress={escolherImagemPdfMeio}>
                         <MaterialCommunityIcons name="image-plus-outline" size={22} color="#3949AB" />
@@ -1041,54 +1417,45 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                     </View>
                   ) : null}
 
-                  {ultimoResultado.questoes.map((q) => (
+                  {(resultadoComManual?.questoes || ultimoResultado.questoes).map((q) => (
                     <View key={q.ordem} style={styles.questaoBlocPdf}>
                       <View style={styles.questaoRow}>
                         <Text style={styles.questaoOrdem}>Q{q.ordem}</Text>
                         <Text style={styles.questaoDet}>
-                          {q.alerta_multi_marca
-                            ? 'possíveis múltiplas marcas (?)'
-                            : q.leitura === '?'
-                              ? 'sem marca detectada (?)'
-                              : `leu ${q.leitura}`}
-                          {!q.certeza ? ' (incerta)' : ''} · gabarito {q.gabarito}
+                          {modoRevisao === 'manual'
+                            ? `marcação ${q.leitura === '?' ? '?' : q.leitura}`
+                            : q.alerta_multi_marca
+                              ? 'possíveis múltiplas marcas (?)'
+                              : q.leitura === '?'
+                                ? 'sem marca detectada (?)'
+                                : `leu ${q.leitura}`}
+                          {modoRevisao !== 'manual' && !q.certeza ? ' (incerta)' : ''} · gabarito {q.gabarito}
                         </Text>
                         <Text
                           style={[
                             styles.questaoFlag,
-                            q.leitura === '?' || !q.certeza || q.alerta_multi_marca
+                            q.leitura === '?' || (modoRevisao !== 'manual' && (!q.certeza || q.alerta_multi_marca))
                               ? styles.questaoIncerto
                               : q.acertou
                                 ? styles.questaoOk
                                 : styles.questaoErr,
                           ]}
                         >
-                          {q.leitura === '?' || !q.certeza || q.alerta_multi_marca ? '…' : q.acertou ? '✓' : '✗'}
+                          {q.leitura === '?' || (modoRevisao !== 'manual' && (!q.certeza || q.alerta_multi_marca))
+                            ? '…'
+                            : q.acertou
+                              ? '✓'
+                              : '✗'}
                         </Text>
                       </View>
-                      {!ultimoResultado.gravado && analiseJaFeitaSemGravar ? (
-                        <View style={styles.questaoPdfImgRow}>
-                          {imgQuestoesPdf[String(q.ordem)] ? (
-                            <View style={styles.miniPrevRowFlat}>
-                              <Image
-                                source={{ uri: imgQuestoesPdf[String(q.ordem)] }}
-                                style={styles.miniPrevImgSq}
-                                resizeMode="cover"
-                              />
-                              <TouchableOpacity hitSlop={8} onPress={() => removerImagemQuestaoPdf(q.ordem)}>
-                                <Text style={styles.miniLink}>Remover figura no PDF · Q{q.ordem}</Text>
-                              </TouchableOpacity>
-                            </View>
-                          ) : (
-                            <TouchableOpacity
-                              style={styles.btnQuestaoPdfImg}
-                              onPress={() => escolherImagemQuestaoPdf(q.ordem)}
-                            >
-                              <MaterialCommunityIcons name="image-outline" size={18} color="#757575" />
-                              <Text style={styles.btnQuestaoPdfTxt}>Figura opcional nesta questão (PDF)</Text>
-                            </TouchableOpacity>
-                          )}
-                        </View>
+                      {modoRevisao === 'manual' && analiseJaFeitaSemGravar ? (
+                        <EditorLeituraQuestao
+                          ordem={q.ordem}
+                          leituraAtual={
+                            leiturasManuais?.[Number(q.ordem) - 1] ?? q.leitura
+                          }
+                          onEscolher={escolherLeituraManual}
+                        />
                       ) : null}
                     </View>
                   ))}
@@ -1119,10 +1486,10 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                 !provaSel ||
                 !alunoSel ||
                 !fotoUri ||
-                !analiseJaFeitaSemGravar ||
-                !!ultimoResultado?.gravado ||
+                !podePublicarCorrecao ||
                 enviandoRegistro ||
-                turmaBusy) &&
+                turmaBusy ||
+                statusCorrecaoLoad) &&
                 styles.btnDisabled,
             ]}
             onPress={enviarRegistrarCorrecaoAluno}
@@ -1131,18 +1498,29 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
               !provaSel ||
               !alunoSel ||
               !fotoUri ||
-              !analiseJaFeitaSemGravar ||
-              !!ultimoResultado?.gravado ||
+              !podePublicarCorrecao ||
               enviandoRegistro ||
-              turmaBusy
+              turmaBusy ||
+              statusCorrecaoLoad
             }
           >
             {enviandoRegistro ? (
               <ActivityIndicator color="#FFF" />
             ) : (
               <>
-                <MaterialCommunityIcons name="cloud-upload-outline" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                <Text style={styles.btnPrincipalTxt}>Salvar correção para o aluno</Text>
+                <MaterialCommunityIcons
+                  name={ultimoResultado?.gravado ? 'content-save-edit-outline' : 'cloud-upload-outline'}
+                  size={22}
+                  color="#FFF"
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={styles.btnPrincipalTxt}>
+                  {bloqueadoSubstituicao
+                    ? 'Substituição não permitida (prazo encerrado)'
+                    : ultimoResultado?.gravado || statusCorrecao?.existe
+                      ? 'Atualizar correção do aluno'
+                      : 'Salvar correção para o aluno'}
+                </Text>
               </>
             )}
           </TouchableOpacity>
@@ -1323,6 +1701,29 @@ const styles = StyleSheet.create({
     borderColor: '#E8EAF6',
   },
   resultTit: { fontSize: 16, fontWeight: 'bold', color: '#1A237E', marginBottom: 10 },
+  resultSubstituiHint: {
+    fontSize: 13,
+    color: '#1565C0',
+    lineHeight: 20,
+    marginBottom: 12,
+    backgroundColor: '#E3F2FD',
+    padding: 10,
+    borderRadius: 10,
+  },
+  prazoBloqueioBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#FFEBEE',
+    borderWidth: 1,
+    borderColor: '#EF9A9A',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  prazoBloqueioTxt: { flex: 1, fontSize: 13, color: '#B71C1C', lineHeight: 20 },
+  prazoOkBox: { backgroundColor: '#E3F2FD', borderColor: '#90CAF9' },
+  prazoOkTxt: { color: '#0D47A1' },
   resultLinha: { fontSize: 13, color: '#424242', marginBottom: 8, lineHeight: 20 },
   resultDestaque: { fontSize: 14, fontWeight: 'bold', color: '#3949AB', marginTop: 6 },
   resultNota: { fontSize: 15, fontWeight: 'bold', color: '#2E7D32', marginTop: 10 },
@@ -1388,25 +1789,9 @@ const styles = StyleSheet.create({
   },
   btnMiniOutlineTxt: { fontSize: 13, fontWeight: '600', color: '#3949AB' },
   miniPrevRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4, gap: 12 },
-  miniPrevRowFlat: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
   miniPrevImg: { width: 72, height: 72, borderRadius: 8, backgroundColor: '#EEE', borderWidth: 1, borderColor: '#E0E0E0' },
-  miniPrevImgSq: { width: 56, height: 56, borderRadius: 8, backgroundColor: '#EEE', borderWidth: 1, borderColor: '#E0E0E0' },
   miniLink: { fontSize: 13, color: '#C62828', fontWeight: '600' },
   questaoBlocPdf: { marginBottom: 10 },
-  questaoPdfImgRow: {
-    paddingLeft: 46,
-    paddingTop: 4,
-    paddingBottom: 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#EEEEEE',
-  },
-  btnQuestaoPdfImg: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 6,
-  },
-  btnQuestaoPdfTxt: { fontSize: 12, color: '#546E7A', fontWeight: '600' },
   camModalRoot: { flex: 1, backgroundColor: '#000' },
   camInstrWrap: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 6 },
   camOmrStrip: {
@@ -1518,4 +1903,93 @@ const styles = StyleSheet.create({
     borderColor: '#3949AB',
   },
   btnAnalisarTxt: { color: '#1A237E', fontWeight: 'bold', fontSize: 16 },
+  iaBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#E3F2FD',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#90CAF9',
+    gap: 10,
+  },
+  iaBannerWarn: { backgroundColor: '#FFF3E0', borderColor: '#FFCC80' },
+  iaBannerTxt: { flex: 1, fontSize: 13, color: '#0D47A1', lineHeight: 20 },
+  revisaoAbaWrap: {
+    flexDirection: 'row',
+    marginBottom: 14,
+    backgroundColor: '#E8EAF6',
+    borderRadius: 12,
+    padding: 4,
+  },
+  revisaoAba: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+  },
+  revisaoAbaSel: { backgroundColor: '#FFF', elevation: 1, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 4 },
+  revisaoAbaTxt: { fontSize: 12, fontWeight: '600', color: '#666', flexShrink: 1 },
+  revisaoAbaTxtSel: { color: '#1A237E' },
+  sliderNotaBox: {
+    marginTop: 12,
+    marginBottom: 8,
+    padding: 14,
+    backgroundColor: '#F5F7FF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#C5CAE9',
+  },
+  sliderNotaTit: { fontSize: 12, fontWeight: '800', color: '#3949AB', textTransform: 'uppercase', letterSpacing: 0.4 },
+  sliderNotaValor: { fontSize: 32, fontWeight: 'bold', color: '#1A237E', textAlign: 'center' },
+  notaControleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 12,
+    gap: 16,
+  },
+  notaControleBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FFF',
+    borderWidth: 2,
+    borderColor: '#3949AB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notaControleCentro: { alignItems: 'center', minWidth: 100 },
+  notaControleSub: { fontSize: 13, color: '#757575', marginTop: 2 },
+  sliderResetBtn: { alignSelf: 'center', marginTop: 10, paddingVertical: 6 },
+  sliderResetTxt: { fontSize: 13, color: '#3949AB', fontWeight: '600' },
+  sliderNotaHint: { fontSize: 12, color: '#546E7A', lineHeight: 18, marginTop: 10 },
+  editorBolhasRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingLeft: 46,
+    paddingBottom: 10,
+    paddingTop: 4,
+  },
+  editorBolha: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: '#B0BEC5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFF',
+  },
+  editorBolhaSel: { borderColor: '#3949AB', backgroundColor: '#3949AB' },
+  editorBolhaInc: { borderStyle: 'dashed' },
+  editorBolhaSelInc: { borderColor: '#E65100', backgroundColor: '#FFF3E0' },
+  editorBolhaTxt: { fontSize: 14, fontWeight: 'bold', color: '#546E7A' },
+  editorBolhaTxtSel: { color: '#FFF' },
+  editorBolhaTxtInc: { color: '#E65100', fontWeight: 'bold' },
 });

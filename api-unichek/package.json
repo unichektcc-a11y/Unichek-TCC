@@ -10,6 +10,9 @@
     "migrate-provas": "node migrate-provas.js",
     "migrate-questoes-imagem": "node migrate-questoes-imagem.js",
     "migrate-materiais-turma": "node migrate-materiais-turma.js",
+    "migrate-auditoria": "node migrate-auditoria.js",
+    "migrate-correcoes-criado-em": "node migrate-correcoes-criado-em.js",
+    "migrate-criptografia-dados": "node migrate-criptografia-dados.js",
     "migrate-schema-app": "node migrate-schema-app.js",
     "migrate-cloud": "node run-cloud-sql.js",
     "test-db": "node test-db-connection.js",
@@ -24,12 +27,13 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
     "mssql": "^12.2.0",
-    "nodemailer": "^7.0.13",
     "multer": "^2.1.1",
+    "nodemailer": "^7.0.13",
     "sharp": "^0.34.5"
   }
 }

@@ -16,7 +16,9 @@ import AlterarSenhaObrigatoria from './src/screens/Home/AlterarSenhaObrigatoria'
 import GerenciarUsuarios from './src/screens/Administrador/GerenciarUsuarios';
 import GerenciarMaterias from './src/screens/Administrador/GerenciarMaterias';
 import GerenciarTurmas from './src/screens/Administrador/GerenciarTurmas';
+import GerenciarGradeCurricular from './src/screens/Administrador/GerenciarGradeCurricular';
 import DashboardAdmin from './src/screens/Administrador/DashboardAdmin';
+import LogsAuditoriaAdmin from './src/screens/Administrador/LogsAuditoriaAdmin';
 import GerenciarSolicitacoes from './src/screens/Administrador/GerenciarSolicitacoes';
 
 // Telas de Perfil (Aluno e Professor)
@@ -33,6 +35,7 @@ export default function App() {
   const [usuarioLogado, setUsuarioLogado] = useState(null);
   const [dadosSolicitacao, setDadosSolicitacao] = useState(null);
   const [senhaDoLoginParaTroca, setSenhaDoLoginParaTroca] = useState(null);
+  const [gradeTurmaInicial, setGradeTurmaInicial] = useState(null);
 
   const handleLogout = () => {
     setUsuarioLogado(null);
@@ -164,7 +167,10 @@ export default function App() {
           <DashboardAdmin 
             nome={usuarioLogado?.nome} 
             onVoltar={handleLogout} 
-            onNavigate={(tela) => setTelaAtual(tela)}
+            onNavigate={(tela) => {
+              if (tela === 'GERENCIAR_GRADE_CURRICULAR') setGradeTurmaInicial(null);
+              setTelaAtual(tela);
+            }}
           />
         )}
 
@@ -189,11 +195,31 @@ export default function App() {
         )}
 
         {telaAtual === 'GERENCIAR_TURMAS' && (
-          <GerenciarTurmas onBack={() => setTelaAtual('DASHBOARD_ADM')} />
+          <GerenciarTurmas
+            onBack={() => setTelaAtual('DASHBOARD_ADM')}
+            onAbrirGrade={(turma) => {
+              setGradeTurmaInicial(turma?.id ?? null);
+              setTelaAtual('GERENCIAR_GRADE_CURRICULAR');
+            }}
+          />
         )}
 
         {telaAtual === 'GERENCIAR_MATERIAS' && (
           <GerenciarMaterias onBack={() => setTelaAtual('DASHBOARD_ADM')} />
+        )}
+
+        {telaAtual === 'GERENCIAR_GRADE_CURRICULAR' && (
+          <GerenciarGradeCurricular
+            turmaInicialId={gradeTurmaInicial}
+            onBack={() => {
+              setGradeTurmaInicial(null);
+              setTelaAtual('DASHBOARD_ADM');
+            }}
+          />
+        )}
+
+        {telaAtual === 'GERENCIAR_AUDITORIA' && (
+          <LogsAuditoriaAdmin onBack={() => setTelaAtual('DASHBOARD_ADM')} />
         )}
 
         </View>
