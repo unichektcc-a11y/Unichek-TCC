@@ -41,6 +41,9 @@ async function garantirTabelasGradeCurricular(pool) {
                 conteudo_bimestre_1 NVARCHAR(MAX) NULL,
                 conteudo_bimestre_2 NVARCHAR(MAX) NULL,
                 id_professor INT NULL,
+                ementa_pdf VARBINARY(MAX) NULL,
+                ementa_pdf_nome NVARCHAR(260) NULL,
+                ementa_pdf_mime VARCHAR(120) NULL,
                 atualizado_em DATETIME NOT NULL CONSTRAINT DF_GradeCurricularConteudos_Atualizado DEFAULT (GETDATE()),
                 CONSTRAINT PK_GradeCurricularConteudos PRIMARY KEY (id_turma, id_materia),
                 CONSTRAINT FK_GradeCurricularConteudos_Turmas FOREIGN KEY (id_turma) REFERENCES dbo.Turmas(id) ON DELETE CASCADE,
@@ -53,6 +56,14 @@ async function garantirTabelasGradeCurricular(pool) {
            AND COL_LENGTH(N'dbo.Grade_Curricular_Conteudos', N'id_professor') IS NULL
         BEGIN
             ALTER TABLE dbo.Grade_Curricular_Conteudos ADD id_professor INT NULL;
+        END
+
+        IF OBJECT_ID(N'dbo.Grade_Curricular_Conteudos', N'U') IS NOT NULL
+           AND COL_LENGTH(N'dbo.Grade_Curricular_Conteudos', N'ementa_pdf') IS NULL
+        BEGIN
+            ALTER TABLE dbo.Grade_Curricular_Conteudos ADD ementa_pdf VARBINARY(MAX) NULL;
+            ALTER TABLE dbo.Grade_Curricular_Conteudos ADD ementa_pdf_nome NVARCHAR(260) NULL;
+            ALTER TABLE dbo.Grade_Curricular_Conteudos ADD ementa_pdf_mime VARCHAR(120) NULL;
         END
     `);
 }
@@ -423,7 +434,9 @@ function registerAdminRoutes(app, deps) {
                 pool.request().query('SELECT id_turma, id_materia FROM Materia_Turmas'),
                 pool.request().query('SELECT id_turma, nome_grade, periodicidade FROM Grade_Curricular_Config'),
                 pool.request().query(`
-                    SELECT id_turma, id_materia, conteudo_semestre, conteudo_bimestre_1, conteudo_bimestre_2, id_professor
+                    SELECT id_turma, id_materia, conteudo_semestre, conteudo_bimestre_1, conteudo_bimestre_2, id_professor,
+                           ementa_pdf_nome, ementa_pdf_mime,
+                           CAST(CASE WHEN ementa_pdf IS NULL THEN 0 ELSE 1 END AS BIT) AS tem_ementa_pdf
                     FROM Grade_Curricular_Conteudos
                 `),
                 pool.request().query(`
@@ -457,6 +470,9 @@ function registerAdminRoutes(app, deps) {
                     conteudo_bimestre_1: row.conteudo_bimestre_1 || '',
                     conteudo_bimestre_2: row.conteudo_bimestre_2 || '',
                     id_professor: row.id_professor ? Number(row.id_professor) : null,
+                    ementa_pdf_nome: row.ementa_pdf_nome || '',
+                    ementa_pdf_mime: row.ementa_pdf_mime || '',
+                    tem_ementa_pdf: Boolean(row.tem_ementa_pdf),
                 };
             }
             const professoresPorTurma = {};
@@ -573,6 +589,22 @@ function registerAdminRoutes(app, deps) {
                     }
                 }
 
+                const pdfsExistentes = {};
+                const pdfsRes = await new sql.Request(transaction)
+                    .input('t', sql.Int, idTurma)
+                    .query(`
+                        SELECT id_materia, ementa_pdf, ementa_pdf_nome, ementa_pdf_mime
+                        FROM Grade_Curricular_Conteudos
+                        WHERE id_turma = @t
+                    `);
+                for (const row of pdfsRes.recordset || []) {
+                    pdfsExistentes[Number(row.id_materia)] = {
+                        buffer: row.ementa_pdf || null,
+                        nome: row.ementa_pdf_nome || null,
+                        mime: row.ementa_pdf_mime || null,
+                    };
+                }
+
                 await new sql.Request(transaction)
                     .input('t', sql.Int, idTurma)
                     .query('DELETE FROM Materia_Turmas WHERE id_turma = @t');
@@ -603,6 +635,13 @@ function registerAdminRoutes(app, deps) {
                         .query('INSERT INTO Materia_Turmas (id_materia, id_turma) VALUES (@m, @t)');
 
                     const c = conteudos[String(idMateria)] || conteudos[idMateria] || {};
+                    const pdfBase64 = String(c.ementa_pdf_base64 || '').replace(/^data:application\/pdf;base64,/i, '');
+                    const pdfNovo = pdfBase64 ? Buffer.from(pdfBase64, 'base64') : null;
+                    const pdfAnterior = pdfsExistentes[Number(idMateria)] || {};
+                    const removerPdf = c.remover_ementa_pdf === true;
+                    const pdfBuffer = removerPdf ? null : (pdfNovo || pdfAnterior.buffer || null);
+                    const pdfNome = removerPdf ? null : (pdfNovo ? String(c.ementa_pdf_nome || 'ementa.pdf').slice(0, 260) : pdfAnterior.nome || null);
+                    const pdfMime = removerPdf ? null : (pdfNovo ? 'application/pdf' : pdfAnterior.mime || null);
                     await new sql.Request(transaction)
                         .input('t', sql.Int, idTurma)
                         .input('m', sql.Int, idMateria)
@@ -610,11 +649,15 @@ function registerAdminRoutes(app, deps) {
                         .input('b1', sql.NVarChar, String(c.conteudo_bimestre_1 || '').trim() || null)
                         .input('b2', sql.NVarChar, String(c.conteudo_bimestre_2 || '').trim() || null)
                         .input('prof', sql.Int, parseInt(c.id_professor, 10) || null)
+                        .input('pdf', sql.VarBinary(sql.MAX), pdfBuffer)
+                        .input('pdfNome', sql.NVarChar, pdfNome)
+                        .input('pdfMime', sql.VarChar, pdfMime)
                         .query(`
                             INSERT INTO Grade_Curricular_Conteudos (
-                                id_turma, id_materia, conteudo_semestre, conteudo_bimestre_1, conteudo_bimestre_2, id_professor
+                                id_turma, id_materia, conteudo_semestre, conteudo_bimestre_1, conteudo_bimestre_2,
+                                id_professor, ementa_pdf, ementa_pdf_nome, ementa_pdf_mime
                             )
-                            VALUES (@t, @m, @semestre, @b1, @b2, @prof)
+                            VALUES (@t, @m, @semestre, @b1, @b2, @prof, @pdf, @pdfNome, @pdfMime)
                         `);
                 }
 
@@ -640,6 +683,35 @@ function registerAdminRoutes(app, deps) {
                 await transaction.rollback();
                 throw e;
             }
+        } catch (err) {
+            respostaErro(res, err);
+        }
+    });
+
+    app.get('/admin/grade-curricular/turmas/:idTurma/materias/:idMateria/ementa-pdf', async (req, res) => {
+        const idTurma = parseInt(req.params.idTurma, 10);
+        const idMateria = parseInt(req.params.idMateria, 10);
+        if (!Number.isFinite(idTurma) || !Number.isFinite(idMateria)) {
+            return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+        }
+        try {
+            const pool = await poolConnect();
+            await garantirTabelasGradeCurricular(pool);
+            const r = await pool.request()
+                .input('t', sql.Int, idTurma)
+                .input('m', sql.Int, idMateria)
+                .query(`
+                    SELECT ementa_pdf, ementa_pdf_nome, ementa_pdf_mime
+                    FROM Grade_Curricular_Conteudos
+                    WHERE id_turma = @t AND id_materia = @m AND ementa_pdf IS NOT NULL
+                `);
+            if (!r.recordset.length) {
+                return res.status(404).json({ success: false, message: 'PDF da ementa não encontrado.' });
+            }
+            const row = r.recordset[0];
+            res.setHeader('Content-Type', row.ementa_pdf_mime || 'application/pdf');
+            res.setHeader('Content-Disposition', `inline; filename="${String(row.ementa_pdf_nome || 'ementa.pdf').replace(/"/g, '')}"`);
+            return res.send(row.ementa_pdf);
         } catch (err) {
             respostaErro(res, err);
         }

@@ -1239,12 +1239,20 @@ app.get('/admin/turmas/:id/elenco-professores-edicao', async (req, res) => {
         if (!cab.recordset.length) {
             return res.status(404).json({ success: false, message: 'Turma não encontrada.' });
         }
-        const r = await pool.request().input('tid', sql.Int, tid).query(`
+        const turmaBase = cab.recordset[0];
+        const r = await pool.request().input('nomeTurma', sql.NVarChar, turmaBase.nome_turma || '').input('periodo', sql.VarChar, turmaBase.periodo || '').query(`
             SELECT 
                 u.id, u.nome, u.ra, u.email,
-                CAST(CASE WHEN pt.id_usuario IS NULL THEN 0 ELSE 1 END AS BIT) AS nesta_turma
+                CAST(CASE WHEN EXISTS (
+                    SELECT 1
+                    FROM Professor_Turmas pt
+                    INNER JOIN Turmas t ON t.id = pt.id_turma
+                    WHERE pt.id_usuario = u.id
+                      AND t.periodo = @periodo
+                      AND LEFT(t.nome_turma, CHARINDEX(' - ', t.nome_turma + ' - ') - 1)
+                          = LEFT(@nomeTurma, CHARINDEX(' - ', @nomeTurma + ' - ') - 1)
+                ) THEN 1 ELSE 0 END AS BIT) AS nesta_turma
             FROM Usuarios u
-            LEFT JOIN Professor_Turmas pt ON pt.id_usuario = u.id AND pt.id_turma = @tid
             WHERE LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = N'professor'
             ORDER BY nesta_turma DESC, u.nome ASC
         `);
@@ -1255,7 +1263,7 @@ app.get('/admin/turmas/:id/elenco-professores-edicao', async (req, res) => {
             })),
             'nome',
         );
-        res.json({ success: true, turma: cab.recordset[0], lista });
+        res.json({ success: true, turma: turmaBase, lista });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }
@@ -1272,17 +1280,31 @@ app.put('/admin/turmas/:id/membros-professores', async (req, res) => {
         : [];
     try {
         const pool = await sql.connect(dbConfig);
-        const cab = await pool.request().input('tid', sql.Int, tid).query('SELECT id FROM Turmas WHERE id = @tid');
+        const cab = await pool.request().input('tid', sql.Int, tid).query('SELECT id, nome_turma, periodo FROM Turmas WHERE id = @tid');
         if (!cab.recordset.length) {
             return res.status(404).json({ success: false, message: 'Turma não encontrada.' });
         }
+        const turmaBase = cab.recordset[0];
+        const turmasCurso = await pool.request()
+            .input('nomeTurma', sql.NVarChar, turmaBase.nome_turma || '')
+            .input('periodo', sql.VarChar, turmaBase.periodo || '')
+            .query(`
+                SELECT id
+                FROM Turmas
+                WHERE periodo = @periodo
+                  AND LEFT(nome_turma, CHARINDEX(' - ', nome_turma + ' - ') - 1)
+                      = LEFT(@nomeTurma, CHARINDEX(' - ', @nomeTurma + ' - ') - 1)
+            `);
+        const turmasIds = (turmasCurso.recordset || []).map((t) => Number(t.id)).filter(Boolean);
+        if (turmasIds.length === 0) {
+            return res.status(404).json({ success: false, message: 'Nenhum período encontrado para este curso.' });
+        }
+        const turmasIdsSql = turmasIds.join(',');
 
         const transaction = new sql.Transaction(pool);
         await transaction.begin();
         try {
-            await new sql.Request(transaction)
-                .input('tid', sql.Int, tid)
-                .query('DELETE FROM Professor_Turmas WHERE id_turma = @tid');
+            await new sql.Request(transaction).query(`DELETE FROM Professor_Turmas WHERE id_turma IN (${turmasIdsSql})`);
 
             if (ids.length > 0) {
                 const idsStr = ids.join(',');
@@ -1299,10 +1321,12 @@ app.put('/admin/turmas/:id/membros-professores', async (req, res) => {
                     });
                 }
                 for (const idProf of ids) {
-                    await new sql.Request(transaction)
-                        .input('tid', sql.Int, tid)
-                        .input('pid', sql.Int, idProf)
-                        .query('INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@pid, @tid)');
+                    for (const idTurmaCurso of turmasIds) {
+                        await new sql.Request(transaction)
+                            .input('tid', sql.Int, idTurmaCurso)
+                            .input('pid', sql.Int, idProf)
+                            .query('INSERT INTO Professor_Turmas (id_usuario, id_turma) VALUES (@pid, @tid)');
+                    }
                 }
             }
             await transaction.commit();
@@ -1310,7 +1334,7 @@ app.put('/admin/turmas/:id/membros-professores', async (req, res) => {
             await transaction.rollback().catch(() => {});
             throw e;
         }
-        res.json({ success: true, message: 'Professores deste curso atualizados.', total_vinculados: ids.length });
+        res.json({ success: true, message: 'Professores do curso inteiro atualizados.', total_vinculados: ids.length });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }

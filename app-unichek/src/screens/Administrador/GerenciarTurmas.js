@@ -510,6 +510,14 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
                   </View>
 
                   <TouchableOpacity
+                    onPress={() => abrirModalProfessores(subs[0])}
+                    style={{ marginRight: 15 }}
+                    accessibilityLabel="Editar professores deste curso"
+                  >
+                    <MaterialCommunityIcons name="account-tie-outline" size={23} color="#6A1B9A" />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
                     onPress={() => {
                       setEditandoId(subs[0].id);
                       setNomeTurma(nomeCursoSemTurno(nomeB));
@@ -549,14 +557,6 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
                             >
                               <MaterialCommunityIcons name="table-account" size={19} color="#2E7D32" />
                               <Text style={[styles.btnAcaoTurmaTxt, styles.btnGradeTurmaTxt]}>Grade</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={[styles.btnAcaoTurma, styles.btnProfessorTurma]}
-                              onPress={() => abrirModalProfessores(s)}
-                              accessibilityLabel="Editar professores deste semestre"
-                            >
-                              <MaterialCommunityIcons name="account-tie-outline" size={19} color="#6A1B9A" />
-                              <Text style={[styles.btnAcaoTurmaTxt, styles.btnProfessorTurmaTxt]}>Prof.</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                               style={styles.btnAcaoTurma}
@@ -645,7 +645,7 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
             </View>
             <Text style={styles.modalSub}>{turmaProfessoresPayload?.nome_turma || ''}</Text>
             <Text style={styles.modalAjuda}>
-              Marque os professores que lecionam neste semestre/curso. As matérias da grade usam esse vínculo do curso.
+              Marque os professores do curso inteiro. O vínculo será aplicado em todos os semestres/bimestres deste curso.
             </Text>
 
             <TextInput

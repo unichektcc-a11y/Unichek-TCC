@@ -11,6 +11,8 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import { getApiUrl } from '../../config/api';
 
 function baseCurso(nomeTurma) {
@@ -185,6 +187,51 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
       [key]: {
         ...(prev[key] || {}),
         [campo]: valor,
+      },
+    }));
+  };
+
+  const anexarPdfEmenta = async (idMateria) => {
+    try {
+      const r = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (r.canceled) return;
+      const arquivo = r.assets?.[0];
+      if (!arquivo?.uri) return;
+      const base64 = await FileSystem.readAsStringAsync(arquivo.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const key = String(idMateria);
+      setConteudos((prev) => ({
+        ...prev,
+        [key]: {
+          ...(prev[key] || {}),
+          ementa_pdf_base64: base64,
+          ementa_pdf_nome: arquivo.name || 'ementa.pdf',
+          ementa_pdf_mime: 'application/pdf',
+          tem_ementa_pdf: true,
+          remover_ementa_pdf: false,
+        },
+      }));
+    } catch {
+      Alert.alert('Ementa em PDF', 'Não foi possível carregar o PDF.');
+    }
+  };
+
+  const removerPdfEmenta = (idMateria) => {
+    const key = String(idMateria);
+    setConteudos((prev) => ({
+      ...prev,
+      [key]: {
+        ...(prev[key] || {}),
+        ementa_pdf_base64: '',
+        ementa_pdf_nome: '',
+        ementa_pdf_mime: '',
+        tem_ementa_pdf: false,
+        remover_ementa_pdf: true,
       },
     }));
   };
@@ -536,6 +583,9 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
                                 <Text style={styles.ementaProfessor}>
                                   Professor: {nomeProf || 'Não definido'}
                                 </Text>
+                                {c.tem_ementa_pdf || c.ementa_pdf_nome ? (
+                                  <Text style={styles.ementaPdf}>PDF: {c.ementa_pdf_nome || 'ementa.pdf'}</Text>
+                                ) : null}
                                 {g.periodicidade === 'bimestre' ? (
                                   <>
                                     <Text style={styles.ementaTitulo}>1º bimestre</Text>
@@ -687,6 +737,23 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
                             Nenhum professor vinculado a este curso. Cadastre em Gestão de Cursos &gt; Prof.
                           </Text>
                         ) : null}
+                        <Text style={styles.conteudoLabel}>PDF da ementa</Text>
+                        <View style={styles.pdfRow}>
+                          <TouchableOpacity style={styles.btnPdf} onPress={() => anexarPdfEmenta(m.id)}>
+                            <MaterialCommunityIcons name="file-pdf-box" size={19} color="#B22222" />
+                            <Text style={styles.btnPdfTxt}>
+                              {c.ementa_pdf_nome || c.tem_ementa_pdf ? 'Trocar PDF' : 'Anexar PDF'}
+                            </Text>
+                          </TouchableOpacity>
+                          {c.ementa_pdf_nome || c.tem_ementa_pdf ? (
+                            <TouchableOpacity style={styles.btnPdfRemove} onPress={() => removerPdfEmenta(m.id)}>
+                              <MaterialCommunityIcons name="close" size={18} color="#B22222" />
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
+                        {c.ementa_pdf_nome || c.tem_ementa_pdf ? (
+                          <Text style={styles.pdfNome}>{c.ementa_pdf_nome || 'PDF anexado'}</Text>
+                        ) : null}
                         {periodicidade === 'bimestre' ? (
                           <>
                             <Text style={styles.conteudoLabel}>Conteúdo do 1º bimestre</Text>
@@ -834,6 +901,7 @@ const styles = StyleSheet.create({
   ementaCard: { marginTop: 10, backgroundColor: '#FFF', borderRadius: 12, borderWidth: 1, borderColor: '#E8EEF5', padding: 12 },
   ementaMateria: { color: '#263238', fontWeight: 'bold', fontSize: 15, marginBottom: 8 },
   ementaProfessor: { color: '#6A1B9A', fontSize: 12, fontWeight: '800', marginBottom: 6 },
+  ementaPdf: { color: '#B22222', fontSize: 12, fontWeight: '800', marginBottom: 6 },
   ementaTitulo: { color: '#1A4371', fontSize: 12, fontWeight: '800', marginTop: 6 },
   ementaTexto: { color: '#607D8B', fontSize: 13, lineHeight: 18, marginTop: 3 },
   inputBusca: { backgroundColor: '#F9F9F9', padding: 13, borderRadius: 10, borderWidth: 1, borderColor: '#EEE', marginBottom: 12 },
@@ -845,6 +913,11 @@ const styles = StyleSheet.create({
   conteudoLabel: { color: '#2E7D32', fontSize: 12, fontWeight: '800', marginBottom: 6, marginTop: 4 },
   pickerProfessorBox: { backgroundColor: '#FFF', borderWidth: 1, borderColor: '#DCD6EA', borderRadius: 10, marginBottom: 8 },
   avisoProfessorGrade: { color: '#B22222', fontSize: 12, marginBottom: 8 },
+  pdfRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  btnPdf: { flex: 1, borderWidth: 1, borderColor: '#FFCDD2', backgroundColor: '#FFF8F8', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  btnPdfTxt: { color: '#B22222', fontWeight: 'bold', marginLeft: 6, fontSize: 12 },
+  btnPdfRemove: { width: 40, height: 40, borderRadius: 10, backgroundColor: '#FFEBEE', alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
+  pdfNome: { color: '#78909C', fontSize: 12, marginBottom: 8 },
   inputConteudo: {
     minHeight: 76,
     textAlignVertical: 'top',
