@@ -510,6 +510,14 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
                   </View>
 
                   <TouchableOpacity
+                    onPress={() => abrirModalAlunos(subs[0])}
+                    style={{ marginRight: 15 }}
+                    accessibilityLabel="Editar alunos deste curso"
+                  >
+                    <MaterialCommunityIcons name="account-group-outline" size={23} color="#1A4371" />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
                     onPress={() => abrirModalProfessores(subs[0])}
                     style={{ marginRight: 15 }}
                     accessibilityLabel="Editar professores deste curso"
@@ -558,14 +566,6 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
                               <MaterialCommunityIcons name="table-account" size={19} color="#2E7D32" />
                               <Text style={[styles.btnAcaoTurmaTxt, styles.btnGradeTurmaTxt]}>Grade</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity
-                              style={styles.btnAcaoTurma}
-                              onPress={() => abrirModalAlunos(s)}
-                              accessibilityLabel="Editar alunos deste semestre"
-                            >
-                              <MaterialCommunityIcons name="account-group-outline" size={19} color="#1A4371" />
-                              <Text style={styles.btnAcaoTurmaTxt}>Alunos</Text>
-                            </TouchableOpacity>
                           </View>
                         </View>
                       ))}
@@ -580,14 +580,14 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitulo}>Alunos do semestre</Text>
+              <Text style={styles.modalTitulo}>Alunos do curso</Text>
               <TouchableOpacity onPress={() => setModalAlunosVisivel(false)} hitSlop={12}>
                 <MaterialCommunityIcons name="close" size={26} color="#333" />
               </TouchableOpacity>
             </View>
             <Text style={styles.modalSub}>{turmaAlunosPayload?.nome_turma || ''}</Text>
             <Text style={styles.modalAjuda}>
-              Marque os alunos que pertencem a este semestre. Desmarcados saem apenas deste vínculo. Ao marcar aluno de outro semestre, ele é movido para este.
+              Marque os alunos que pertencem ao curso inteiro. A grade continua separada por semestre/bimestre.
             </Text>
 
             <TextInput

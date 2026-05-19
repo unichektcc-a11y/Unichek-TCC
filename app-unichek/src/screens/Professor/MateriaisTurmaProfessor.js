@@ -76,15 +76,12 @@ export default function MateriaisTurmaProfessor({ user, onBack }) {
     try {
       const baseUrl = await getApiUrl();
       const [resMat, resTur] = await Promise.all([
-        fetch(`${baseUrl}/admin/materias`),
+        fetch(`${baseUrl}/professor/${pid}/materias`),
         fetch(`${baseUrl}/professor/${pid}/turmas`),
       ]);
       const jMat = await resMat.json();
       const jTur = await resTur.json();
-      const minhasMat = jMat.success
-        ? jMat.lista.filter((m) => (m.professores_ids || []).some((fid) => Number(fid) === Number(pid)))
-        : [];
-      setMaterias(minhasMat);
+      setMaterias(jMat.success ? jMat.lista || [] : []);
       setTurmas(jTur.success ? jTur.lista : []);
       if (!jMat.success && jMat.message) Alert.alert('Aviso', jMat.message);
       if (!jTur.success && jTur.message) Alert.alert('Aviso', jTur.message);

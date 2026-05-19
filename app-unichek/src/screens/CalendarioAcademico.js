@@ -56,6 +56,25 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+function hojeIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function formatarDataBR(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const [a, m, d] = dateStr.split('-');
+  if (!a || !m || !d) return dateStr;
+  return `${d}/${m}/${a}`;
+}
+
+function formatarDataCurta(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const [, m, d] = dateStr.split('-');
+  if (!m || !d) return dateStr;
+  return `${d}/${m}`;
+}
+
 function buildMonthCells(ano, mes) {
   const lastDay = new Date(ano, mes, 0).getDate();
   const first = new Date(ano, mes - 1, 1);
@@ -89,6 +108,21 @@ function corTipo(tipo) {
       return '#6A1B9A';
     default:
       return '#546E7A';
+  }
+}
+
+function iconeTipo(tipo) {
+  switch (tipo) {
+    case 'prova':
+      return 'clipboard-text-outline';
+    case 'trabalho':
+      return 'file-document-edit-outline';
+    case 'atividade':
+      return 'pencil-outline';
+    case 'evento':
+      return 'calendar-star';
+    default:
+      return 'bookmark-outline';
   }
 }
 
@@ -317,6 +351,25 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
   };
 
   const eventosModalDia = modalDia ? porData[modalDia] || [] : [];
+  const hojeStr = hojeIso();
+  const eventosHoje = porData[hojeStr] || [];
+  const proximosEventos = useMemo(() => {
+    return [...lista]
+      .filter((ev) => ev.data_evento >= hojeStr)
+      .sort((a, b) => {
+        const da = `${a.data_evento || ''} ${a.hora || ''}`;
+        const db = `${b.data_evento || ''} ${b.hora || ''}`;
+        return da.localeCompare(db);
+      })
+      .slice(0, 4);
+  }, [hojeStr, lista]);
+  const totaisPorTipo = useMemo(() => {
+    return lista.reduce((acc, ev) => {
+      const k = ev.tipo || 'outro';
+      acc[k] = (acc[k] || 0) + 1;
+      return acc;
+    }, {});
+  }, [lista]);
 
   const semTurmaAluno =
     !podeEditar && (!user?.id_turma || user.id_turma === null);
@@ -329,8 +382,13 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
         <TouchableOpacity onPress={onBack} style={styles.hdrBtn}>
           <MaterialCommunityIcons name="arrow-left" size={24} color="#FFF" />
         </TouchableOpacity>
-        <Text style={styles.hdrTitle}>Calendário acadêmico</Text>
-        <View style={{ width: 44 }} />
+        <View style={styles.hdrTextBox}>
+          <Text style={styles.hdrTitle}>Calendário acadêmico</Text>
+          <Text style={styles.hdrSub}>{podeEditar ? 'Organize avaliações e atividades da turma' : 'Acompanhe provas, trabalhos e eventos do curso'}</Text>
+        </View>
+        <TouchableOpacity onPress={carregarMes} style={styles.hdrBtn}>
+          <MaterialCommunityIcons name="refresh" size={22} color="#FFF" />
+        </TouchableOpacity>
       </View>
 
       {semTurmaAluno ? (
@@ -341,6 +399,30 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
           </Text>
         </View>
       ) : null}
+
+      <View style={[styles.heroCard, { borderColor: `${secondary}22` }]}>
+        <View style={[styles.heroIcon, { backgroundColor: pale }]}>
+          <MaterialCommunityIcons name="calendar-check-outline" size={28} color={secondary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.heroTitle, { color: primary }]}>
+            {eventosHoje.length ? `${eventosHoje.length} compromisso(s) hoje` : 'Nenhum compromisso hoje'}
+          </Text>
+          <Text style={styles.heroSub}>
+            {lista.length} evento(s) em {MESES_PT[mesVer - 1].toLowerCase()}.
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={[styles.todayBtn, { backgroundColor: `${secondary}16` }]}
+          onPress={() => {
+            const d = new Date();
+            setAnoVer(d.getFullYear());
+            setMesVer(d.getMonth() + 1);
+          }}
+        >
+          <Text style={[styles.todayBtnTxt, { color: secondary }]}>Hoje</Text>
+        </TouchableOpacity>
+      </View>
 
       <View style={[styles.toolbar, { borderBottomColor: pale }]}>
         <TouchableOpacity onPress={() => mudarMes(-1)} style={styles.navMes}>
@@ -374,13 +456,14 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
                   anoVer === hoje.getFullYear() &&
                   mesVer === hoje.getMonth() + 1 &&
                   cell.day === hoje.getDate();
+                const eventosDia = porData[cell.dateStr] || [];
                 return (
                   <TouchableOpacity
                     key={cell.key}
                     style={[
                       styles.celula,
-                      marcado && { borderColor: secondary, borderWidth: 2 },
-                      tem > 0 && { backgroundColor: pale },
+                      marcado && { borderColor: secondary, borderWidth: 2, backgroundColor: `${secondary}10` },
+                      tem > 0 && !marcado && { backgroundColor: '#FFFFFF', borderColor: `${secondary}33` },
                     ]}
                     activeOpacity={0.7}
                     onPress={() => abrirDia(cell.dateStr)}
@@ -388,7 +471,7 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
                     <Text style={[styles.numDia, { color: primary }]}>{cell.day}</Text>
                     {tem > 0 ? (
                       <View style={styles.pontinhos}>
-                        {porData[cell.dateStr].slice(0, 3).map((ev) => (
+                        {eventosDia.slice(0, 3).map((ev) => (
                           <View
                             key={ev.id}
                             style={[styles.ponto, { backgroundColor: corTipo(ev.tipo) }]}
@@ -396,18 +479,54 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
                         ))}
                       </View>
                     ) : null}
+                    {tem > 3 ? <Text style={styles.maisEventos}>+{tem - 3}</Text> : null}
                   </TouchableOpacity>
                 );
               })}
             </View>
 
+            <View style={styles.proximosBox}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.secTitle, { color: secondary }]}>Próximos compromissos</Text>
+                <Text style={styles.secHint}>{proximosEventos.length ? 'Toque no dia para detalhes' : 'Agenda livre'}</Text>
+              </View>
+              {proximosEventos.length === 0 ? (
+                <View style={styles.emptyPanel}>
+                  <MaterialCommunityIcons name="calendar-blank-outline" size={28} color="#90A4AE" />
+                  <Text style={styles.emptyPanelTxt}>Nenhum evento futuro neste mês.</Text>
+                </View>
+              ) : (
+                proximosEventos.map((ev) => (
+                  <TouchableOpacity
+                    key={ev.id}
+                    style={[styles.nextCard, { borderLeftColor: corTipo(ev.tipo) }]}
+                    activeOpacity={0.85}
+                    onPress={() => abrirDia(ev.data_evento)}
+                  >
+                    <View style={[styles.nextIcon, { backgroundColor: `${corTipo(ev.tipo)}18` }]}>
+                      <MaterialCommunityIcons name={iconeTipo(ev.tipo)} size={21} color={corTipo(ev.tipo)} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.nextTitle} numberOfLines={1}>{ev.titulo}</Text>
+                      <Text style={styles.nextMeta} numberOfLines={1}>
+                        {ROTULO_TIPO[ev.tipo] || 'Evento'} · {formatarDataCurta(ev.data_evento)}{ev.hora ? ` · ${ev.hora}` : ''}
+                      </Text>
+                      <Text style={styles.nextTurma} numberOfLines={1}>{ev.nome_turma || 'Turma'}{ev.turno_turma ? ` · ${ev.turno_turma}` : ''}</Text>
+                    </View>
+                    <MaterialCommunityIcons name="chevron-right" size={22} color="#B0BEC5" />
+                  </TouchableOpacity>
+                ))
+              )}
+            </View>
+
             <View style={styles.legendaBox}>
-              <Text style={[styles.secTitle, { color: secondary }]}>Tipos</Text>
+              <Text style={[styles.secTitle, { color: secondary }]}>Tipos do mês</Text>
               <View style={styles.legLinhas}>
                 {TIPOS_EVENTO.map((t) => (
-                  <View key={t.value} style={styles.legItem}>
+                  <View key={t.value} style={[styles.legItem, { borderColor: `${corTipo(t.value)}22` }]}>
                     <View style={[styles.legBol, { backgroundColor: corTipo(t.value) }]} />
                     <Text style={styles.legTxt}>{t.label}</Text>
+                    <Text style={[styles.legCount, { color: corTipo(t.value) }]}>{totaisPorTipo[t.value] || 0}</Text>
                   </View>
                 ))}
               </View>
@@ -440,7 +559,7 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setModalDia(null)} />
           <View style={styles.sheet}>
             <Text style={[styles.sheetTitle, { color: primary }]}>
-              {modalDia ? `${modalDia.split('-').reverse().join('/')}` : ''}
+              {modalDia ? formatarDataBR(modalDia) : ''}
             </Text>
             <ScrollView style={{ maxHeight: 320 }}>
               {eventosModalDia.length === 0 ? (
@@ -448,6 +567,9 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
               ) : (
                 eventosModalDia.map((ev) => (
                   <View key={ev.id} style={[styles.evCard, { borderLeftColor: corTipo(ev.tipo) }]}>
+                    <View style={[styles.evIcon, { backgroundColor: `${corTipo(ev.tipo)}18` }]}>
+                      <MaterialCommunityIcons name={iconeTipo(ev.tipo)} size={20} color={corTipo(ev.tipo)} />
+                    </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.evTipo}>{ROTULO_TIPO[ev.tipo] || ev.tipo}</Text>
                       <Text style={styles.evTit}>{ev.titulo}</Text>
@@ -562,11 +684,11 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
 const CELL = `${100 / 7}%`;
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F9F9F9' },
+  root: { flex: 1, backgroundColor: '#F4F7FB' },
   header: {
-    paddingTop: 12,
-    paddingBottom: 16,
-    paddingHorizontal: 8,
+    paddingTop: 48,
+    paddingBottom: 20,
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -575,18 +697,43 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   hdrBtn: { padding: 10, borderRadius: 12 },
-  hdrTitle: { color: '#FFF', fontSize: 17, fontWeight: '700' },
+  hdrTextBox: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
+  hdrTitle: { color: '#FFF', fontSize: 19, fontWeight: '800' },
+  hdrSub: { color: 'rgba(255,255,255,0.78)', fontSize: 12, marginTop: 4, textAlign: 'center' },
+
+  heroCard: {
+    marginHorizontal: 16,
+    marginTop: 14,
+    marginBottom: 10,
+    backgroundColor: '#FFF',
+    borderRadius: 20,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+  },
+  heroIcon: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  heroTitle: { fontSize: 16, fontWeight: '900' },
+  heroSub: { color: '#78909C', fontSize: 12, marginTop: 3 },
+  todayBtn: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, marginLeft: 8 },
+  todayBtnTxt: { fontSize: 12, fontWeight: '900' },
 
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
+    backgroundColor: '#F4F7FB',
   },
-  titMes: { fontSize: 18, fontWeight: 'bold' },
-  navMes: { padding: 6 },
+  titMes: { fontSize: 18, fontWeight: '900' },
+  navMes: { padding: 6, borderRadius: 12, backgroundColor: '#FFF' },
 
   body: { flex: 1 },
 
@@ -599,31 +746,36 @@ const styles = StyleSheet.create({
     width: CELL,
     textAlign: 'center',
     fontSize: 11,
-    fontWeight: '600',
-    color: '#789',
+    fontWeight: '900',
+    color: '#78909C',
+    textTransform: 'uppercase',
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginHorizontal: 8,
-    marginTop: 6,
+    marginHorizontal: 10,
+    marginTop: 8,
+    backgroundColor: '#FFF',
+    borderRadius: 18,
+    padding: 6,
+    elevation: 2,
   },
   celulaVazia: { width: CELL, aspectRatio: 1, maxWidth: '14.28%' },
   celula: {
     width: CELL,
     maxWidth: '14.28%',
     aspectRatio: 1,
-    padding: 2,
-    borderRadius: 10,
+    padding: 3,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#EEE',
+    borderColor: '#F0F2F5',
     marginBottom: 4,
     alignItems: 'center',
     justifyContent: 'flex-start',
     paddingTop: 6,
     backgroundColor: '#FFF',
   },
-  numDia: { fontSize: 14, fontWeight: '700' },
+  numDia: { fontSize: 14, fontWeight: '900' },
   pontinhos: {
     flexDirection: 'row',
     gap: 3,
@@ -632,13 +784,35 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   ponto: { width: 6, height: 6, borderRadius: 3 },
+  maisEventos: { color: '#78909C', fontSize: 9, fontWeight: '800', marginTop: 2 },
 
-  legendaBox: { marginHorizontal: 16, marginTop: 22 },
-  secTitle: { fontSize: 13, fontWeight: 'bold', letterSpacing: 0.8, marginBottom: 10, textTransform: 'uppercase' },
-  legLinhas: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
-  legItem: { flexDirection: 'row', alignItems: 'center' },
+  proximosBox: { marginHorizontal: 16, marginTop: 18 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  secTitle: { fontSize: 13, fontWeight: '900', letterSpacing: 0.8, textTransform: 'uppercase' },
+  secHint: { color: '#90A4AE', fontSize: 11, fontWeight: '700' },
+  emptyPanel: { backgroundColor: '#FFF', borderRadius: 16, padding: 18, alignItems: 'center', elevation: 1 },
+  emptyPanelTxt: { color: '#78909C', fontSize: 13, marginTop: 6, fontWeight: '700' },
+  nextCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 13,
+    marginBottom: 10,
+    borderLeftWidth: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    elevation: 1,
+  },
+  nextIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  nextTitle: { color: '#263238', fontSize: 14, fontWeight: '900' },
+  nextMeta: { color: '#546E7A', fontSize: 12, fontWeight: '700', marginTop: 3 },
+  nextTurma: { color: '#90A4AE', fontSize: 11, marginTop: 2 },
+
+  legendaBox: { marginHorizontal: 16, marginTop: 12 },
+  legLinhas: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  legItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', borderWidth: 1, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 10 },
   legBol: { width: 10, height: 10, borderRadius: 5, marginRight: 6 },
-  legTxt: { fontSize: 13, color: '#444' },
+  legTxt: { fontSize: 12, color: '#455A64', fontWeight: '800' },
+  legCount: { fontSize: 12, fontWeight: '900', marginLeft: 7 },
 
   fab: {
     position: 'absolute',
@@ -687,6 +861,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 5,
     gap: 8,
   },
+  evIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   evTipo: { fontSize: 11, fontWeight: '800', color: '#666', textTransform: 'uppercase' },
   evTit: { fontSize: 16, fontWeight: 'bold', color: '#222', marginTop: 2 },
   evTurma: { fontSize: 13, color: '#555', marginTop: 4 },

@@ -117,6 +117,7 @@ function registerAdminRoutes(app, deps) {
                 OR id_prova IN (SELECT id FROM dbo.Provas WHERE id_professor = @id)`,
         );
         await queryOpcional(baseReq(), 'DELETE FROM dbo.Turma_Materiais WHERE id_professor = @id');
+        await queryOpcional(baseReq(), 'DELETE FROM dbo.Trabalhos_Notas WHERE id_professor = @id OR id_aluno = @id');
         await queryOpcional(baseReq(), 'DELETE FROM dbo.Materia_Professores WHERE id_professor = @id');
         await queryOpcional(baseReq(), 'DELETE FROM dbo.Professor_Turmas WHERE id_usuario = @id');
         await queryOpcional(baseReq(), 'DELETE FROM dbo.Questoes_Banco WHERE id_professor_criador = @id');
@@ -381,6 +382,7 @@ function registerAdminRoutes(app, deps) {
             try {
                 const requestMateria = () => new sql.Request(transaction).input('id', sql.Int, id);
                 await queryOpcional(requestMateria(), 'DELETE FROM dbo.Grade_Curricular_Conteudos WHERE id_materia = @id');
+                await queryOpcional(requestMateria(), 'DELETE FROM dbo.Trabalhos_Notas WHERE id_materia = @id');
                 await queryOpcional(requestMateria(), 'DELETE FROM dbo.Materia_Professores WHERE id_materia = @id');
                 await queryOpcional(requestMateria(), 'DELETE FROM dbo.Materia_Turmas WHERE id_materia = @id');
                 await queryOpcional(requestMateria(), 'DELETE FROM dbo.Turma_Materiais WHERE id_materia = @id');

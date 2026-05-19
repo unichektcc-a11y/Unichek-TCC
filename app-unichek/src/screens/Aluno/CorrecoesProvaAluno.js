@@ -840,6 +840,7 @@ function montarHtmlRevisaoPdf(cab, questoes) {
 export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas' }) {
   const [loading, setLoading] = useState(true);
   const [lista, setLista] = useState([]);
+  const [trabalhos, setTrabalhos] = useState([]);
   const [aba, setAba] = useState(initialAba === 'gabarito' ? 'gabarito' : 'notas');
   const [abertoId, setAbertoId] = useState(null);
   const [pdfBusyId, setPdfBusyId] = useState(null);
@@ -853,17 +854,38 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
     setLoading(true);
     try {
       const apiUrl = await getApiUrl();
-      const r = await fetch(`${apiUrl}/aluno/${user.id}/correcoes-prova-omr`);
+      const [r, rb] = await Promise.all([
+        fetch(`${apiUrl}/aluno/${user.id}/correcoes-prova-omr`),
+        fetch(`${apiUrl}/aluno/${user.id}/boletim`),
+      ]);
       const data = await r.json();
       if (!data.success) {
         Alert.alert('Aviso', data.message || 'Não foi possível carregar as correções.');
         setLista([]);
-        return;
+      } else {
+        setLista(Array.isArray(data.lista) ? data.lista : []);
       }
-      setLista(Array.isArray(data.lista) ? data.lista : []);
+      const boletimData = await rb.json();
+      if (boletimData?.success) {
+        const materias = boletimData.boletim?.materias || [];
+        const turma = boletimData.boletim?.turma || '';
+        const turno = boletimData.boletim?.turno_turma || '';
+        const flat = materias.flatMap((m) => (m.trabalhos || []).map((t) => ({
+          ...t,
+          id_materia: m.id_materia,
+          nome_materia: m.nome_materia,
+          nome_professor: m.nome_professor,
+          nome_turma: turma,
+          turno_turma: turno,
+        })));
+        setTrabalhos(flat);
+      } else {
+        setTrabalhos([]);
+      }
     } catch {
-      Alert.alert('Erro', 'Falha de rede ao carregar correções.');
+      Alert.alert('Erro', 'Falha de rede ao carregar notas.');
       setLista([]);
+      setTrabalhos([]);
     } finally {
       setLoading(false);
     }
@@ -946,6 +968,19 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
     }
     return copy;
   }, [lista, ordemNotas]);
+
+  const trabalhosOrdenados = useMemo(() => {
+    return [...trabalhos].sort((a, b) => String(b.atualizado_em || '').localeCompare(String(a.atualizado_em || '')));
+  }, [trabalhos]);
+
+  const mediaTrabalhos = useMemo(() => {
+    const notas = trabalhos
+      .map((t) => t.nota_zero_dez)
+      .filter((n) => n != null && !Number.isNaN(Number(n)))
+      .map(Number);
+    if (!notas.length) return null;
+    return Math.round((notas.reduce((acc, n) => acc + n, 0) / notas.length) * 100) / 100;
+  }, [trabalhos]);
 
   const abrirGabarito = (idCorrecao) => {
     setAba('gabarito');
@@ -1173,7 +1208,12 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
   const renderListaNotas = () => (
     <>
       <Text style={styles.listaSecTit}>Todas as provas</Text>
-      {listaOrdenada.map((row, idx) => {
+      {listaOrdenada.length === 0 ? (
+        <View style={styles.emptyTrabBox}>
+          <MaterialCommunityIcons name="clipboard-text-outline" size={34} color="#B0BEC5" />
+          <Text style={styles.emptyTrabTxt}>Nenhuma nota de prova publicada ainda.</Text>
+        </View>
+      ) : listaOrdenada.map((row, idx) => {
         const card = renderCardNotas(row);
         if (!card) return null;
         const isRecent = ordemNotas === 'recente' && idx === 0;
@@ -1254,6 +1294,54 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
       </View>
     );
   };
+
+  const renderTrabalhos = () => (
+    <>
+      <View style={styles.trabHero}>
+        <View>
+          <Text style={styles.trabHeroLabel}>Média dos trabalhos</Text>
+          <Text style={[styles.trabHeroNota, { color: corNota(mediaTrabalhos) }]}>
+            {mediaTrabalhos != null ? fmtNota(mediaTrabalhos) : '—'}
+          </Text>
+          <Text style={styles.trabHeroSub}>
+            {trabalhos.length} {trabalhos.length === 1 ? 'trabalho lançado' : 'trabalhos lançados'}
+          </Text>
+        </View>
+        <View style={[styles.trabHeroIcon, { backgroundColor: `${corNota(mediaTrabalhos)}18` }]}>
+          <MaterialCommunityIcons name="file-document-edit-outline" size={36} color={corNota(mediaTrabalhos)} />
+        </View>
+      </View>
+
+      <Text style={styles.listaSecTit}>Notas de trabalho</Text>
+      {trabalhosOrdenados.length === 0 ? (
+        <View style={styles.emptyTrabBox}>
+          <MaterialCommunityIcons name="file-document-outline" size={34} color="#B0BEC5" />
+          <Text style={styles.emptyTrabTxt}>Nenhuma nota de trabalho lançada ainda.</Text>
+        </View>
+      ) : (
+        trabalhosOrdenados.map((t) => {
+          const cor = corNota(t.nota_zero_dez);
+          return (
+            <View key={`${t.id_materia}-${t.id}`} style={[styles.trabCard, { borderLeftColor: cor }]}>
+              <View style={[styles.trabNotaBadge, { backgroundColor: `${cor}16` }]}>
+                <Text style={[styles.trabNotaNum, { color: cor }]}>{fmtNota(t.nota_zero_dez)}</Text>
+                <Text style={styles.trabNotaLab}>nota</Text>
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.trabTit} numberOfLines={2}>{t.titulo || 'Trabalho'}</Text>
+                <Text style={styles.trabMeta} numberOfLines={1}>{t.nome_materia || 'Matéria'}</Text>
+                {t.descricao ? <Text style={styles.trabDesc}>{t.descricao}</Text> : null}
+                <Text style={styles.trabFoot} numberOfLines={2}>
+                  {t.nome_professor ? textoCorrecaoPor(t.nome_professor) : 'Professor não definido'}
+                  {t.atualizado_em ? ` · ${t.atualizado_em}` : ''}
+                </Text>
+              </View>
+            </View>
+          );
+        })
+      )}
+    </>
+  );
 
   const renderCardGabarito = (row) => {
     const sel = row.id_correcao === abertoId;
@@ -1342,7 +1430,7 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
             color={aba === 'notas' ? GREEN.primary : '#666'}
             style={{ marginRight: 6 }}
           />
-          <Text style={[styles.abaTxt, aba === 'notas' && styles.abaTxtAtiva]}>Histórico de notas</Text>
+          <Text style={[styles.abaTxt, aba === 'notas' && styles.abaTxtAtiva]}>Prova</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.abaCel, aba === 'gabarito' && styles.abaCelAtiva]}
@@ -1357,18 +1445,31 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
           />
           <Text style={[styles.abaTxt, aba === 'gabarito' && styles.abaTxtAtiva]}>Gabaritos</Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.abaCel, aba === 'trabalhos' && styles.abaCelAtiva]}
+          onPress={() => setAba('trabalhos')}
+          activeOpacity={0.88}
+        >
+          <MaterialCommunityIcons
+            name="file-document-edit-outline"
+            size={20}
+            color={aba === 'trabalhos' ? GREEN.primary : '#666'}
+            style={{ marginRight: 6 }}
+          />
+          <Text style={[styles.abaTxt, aba === 'trabalhos' && styles.abaTxtAtiva]}>Notas de trabalho</Text>
+        </TouchableOpacity>
       </View>
 
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={GREEN.secondary} />
         </View>
-      ) : lista.length === 0 ? (
+      ) : lista.length === 0 && trabalhos.length === 0 ? (
         <View style={styles.center}>
           <MaterialCommunityIcons name="clipboard-text-off-outline" size={48} color="#BDBDBD" />
-          <Text style={styles.emptyTit}>Nenhuma correção publicada</Text>
+          <Text style={styles.emptyTit}>Nenhuma nota publicada</Text>
           <Text style={styles.emptySub}>
-            Quando o professor registrar sua prova por foto, a nota e o gabarito aparecem aqui.
+            Quando o professor registrar prova ou trabalho, as notas aparecem aqui.
           </Text>
         </View>
       ) : (
@@ -1385,13 +1486,22 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
               {renderFiltrosLista()}
               {renderListaNotas()}
             </>
-          ) : (
+          ) : aba === 'gabarito' ? (
             <>
               <Text style={styles.intro}>
                 Compare o gabarito oficial com o que foi lido na sua folha. Toque na prova para expandir ou gere o PDF completo.
               </Text>
-              {lista.map(renderCardGabarito)}
+              {lista.length === 0 ? (
+                <View style={styles.emptyTrabBox}>
+                  <MaterialCommunityIcons name="file-check-outline" size={34} color="#B0BEC5" />
+                  <Text style={styles.emptyTrabTxt}>Nenhum gabarito publicado ainda.</Text>
+                </View>
+              ) : (
+                lista.map(renderCardGabarito)
+              )}
             </>
+          ) : (
+            renderTrabalhos()
           )}
         </ScrollView>
       )}
@@ -1616,6 +1726,45 @@ const styles = StyleSheet.create({
     borderTopColor: '#E8F5E9',
   },
   btnVerGabaritoTxt: { flex: 1, marginLeft: 6, fontSize: 14, fontWeight: '700', color: GREEN.primary },
+
+  trabHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFF',
+    borderRadius: 18,
+    padding: 18,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E3F2FD',
+    elevation: 2,
+  },
+  trabHeroLabel: { fontSize: 12, fontWeight: '800', color: '#607D8B', textTransform: 'uppercase', letterSpacing: 0.6 },
+  trabHeroNota: { fontSize: 34, fontWeight: '900', marginTop: 4 },
+  trabHeroSub: { fontSize: 12, color: '#78909C', marginTop: 2 },
+  trabHeroIcon: { width: 62, height: 62, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  emptyTrabBox: { backgroundColor: '#FFF', borderRadius: 16, padding: 22, alignItems: 'center', borderWidth: 1, borderColor: '#ECEFF1' },
+  emptyTrabTxt: { color: '#78909C', fontSize: 13, fontWeight: '700', marginTop: 8, textAlign: 'center' },
+  trabCard: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    borderLeftWidth: 5,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  trabNotaBadge: { width: 66, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
+  trabNotaNum: { fontSize: 20, fontWeight: '900' },
+  trabNotaLab: { fontSize: 10, color: '#90A4AE', fontWeight: '800', marginTop: 2 },
+  trabTit: { fontSize: 16, fontWeight: '800', color: '#263238' },
+  trabMeta: { color: '#607D8B', fontSize: 12, fontWeight: '700', marginTop: 4 },
+  trabDesc: { color: '#546E7A', fontSize: 12, lineHeight: 17, marginTop: 6 },
+  trabFoot: { color: '#33691E', fontSize: 11, fontWeight: '600', lineHeight: 16, marginTop: 8 },
 
   card: {
     backgroundColor: '#FFF',

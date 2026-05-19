@@ -131,6 +131,7 @@ async function limparDependenciasTurmasAdmin(transaction, idsTurma) {
     await queryOpcionalAdmin(req(), `DELETE FROM dbo.Grade_Curricular_Conteudos WHERE id_turma IN (${idsSql})`);
     await queryOpcionalAdmin(req(), `DELETE FROM dbo.Grade_Curricular_Config WHERE id_turma IN (${idsSql})`);
     await queryOpcionalAdmin(req(), `DELETE FROM dbo.Turma_Materiais WHERE id_turma IN (${idsSql})`);
+    await queryOpcionalAdmin(req(), `DELETE FROM dbo.Trabalhos_Notas WHERE id_turma IN (${idsSql})`);
     await queryOpcionalAdmin(
         req(),
         `DELETE FROM dbo.Correcoes_Prova_Omr
@@ -199,6 +200,30 @@ function tabelaTemImagem(tabela) {
 async function garantirCacheImagem(pool) {
     /** Sempre atualiza o cache (rápido). Evita ficar preso em “sem coluna imagem” após migrar o SQL sem reiniciar a API. */
     await preCalcularDisponibilidadeImagem(pool);
+}
+
+async function garantirTabelaTrabalhosNotas(pool) {
+    await pool.request().query(`
+        IF OBJECT_ID(N'dbo.Trabalhos_Notas', N'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.Trabalhos_Notas (
+                id INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                id_aluno INT NOT NULL,
+                id_professor INT NOT NULL,
+                id_turma INT NOT NULL,
+                id_materia INT NOT NULL,
+                titulo NVARCHAR(200) NOT NULL,
+                descricao NVARCHAR(500) NULL,
+                nota_zero_dez DECIMAL(5,2) NOT NULL,
+                criado_em DATETIME NOT NULL CONSTRAINT DF_TrabalhosNotas_Criado DEFAULT (GETDATE()),
+                atualizado_em DATETIME NOT NULL CONSTRAINT DF_TrabalhosNotas_Atualizado DEFAULT (GETDATE()),
+                CONSTRAINT FK_TrabalhosNotas_Aluno FOREIGN KEY (id_aluno) REFERENCES dbo.Usuarios(id),
+                CONSTRAINT FK_TrabalhosNotas_Professor FOREIGN KEY (id_professor) REFERENCES dbo.Usuarios(id),
+                CONSTRAINT FK_TrabalhosNotas_Turma FOREIGN KEY (id_turma) REFERENCES dbo.Turmas(id),
+                CONSTRAINT FK_TrabalhosNotas_Materia FOREIGN KEY (id_materia) REFERENCES dbo.Materias(id)
+            );
+        END
+    `);
 }
 
 function sanitizarImagemQuestao(raw, alturaRaw) {
@@ -541,6 +566,10 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE'], allowedHeaders: ['Content-Type'] }));
 
+app.get('/health', (_req, res) => {
+    res.json({ success: true, service: 'unichek-api', status: 'ok' });
+});
+
 const LETRAS_QUESTAO = ['A', 'B', 'C', 'D', 'E'];
 
 /**
@@ -856,10 +885,11 @@ async function gravarOuAtualizarCorrecaoOmr(pool, dados) {
             .query(`
         INSERT INTO dbo.Correcoes_Prova_Omr (
           id_prova, id_aluno, id_professor, id_turma, nota_zero_dez, nota_confiavel_zero_dez,
-          total_questoes, acertos_total, total_leituras_confiaveis, detalhes_json, foto_omr_imagem
+          total_questoes, acertos_total, total_leituras_confiaveis, detalhes_json, foto_omr_imagem,
+          criado_em, atualizado_em
         )
         OUTPUT INSERTED.id AS id
-        VALUES (@idp, @ida, @idprof, @tid, @nz, @nfc, @tq, @at, @tlc, @dj, @foto)
+        VALUES (@idp, @ida, @idprof, @tid, @nz, @nfc, @tq, @at, @tlc, @dj, @foto, GETDATE(), GETDATE())
     `);
         const idNovo = Number(ins.recordset[0]?.id) || null;
         return { id: idNovo, substituido: false };
@@ -1140,11 +1170,25 @@ app.get('/admin/turmas/:id/elenco-alunos-edicao', async (req, res) => {
         if (!cab.recordset.length) {
             return res.status(404).json({ success: false, message: 'Turma não encontrada.' });
         }
-        const r = await pool.request().input('tid', sql.Int, tid).query(`
+        const turmaBase = cab.recordset[0];
+        const turmasCurso = await pool.request()
+            .input('nomeTurma', sql.NVarChar, turmaBase.nome_turma || '')
+            .input('periodo', sql.VarChar, turmaBase.periodo || '')
+            .query(`
+                SELECT id
+                FROM Turmas
+                WHERE periodo = @periodo
+                  AND LEFT(nome_turma, CHARINDEX(' - ', nome_turma + ' - ') - 1)
+                      = LEFT(@nomeTurma, CHARINDEX(' - ', @nomeTurma + ' - ') - 1)
+            `);
+        const turmasIds = (turmasCurso.recordset || []).map((t) => Number(t.id)).filter(Boolean);
+        const turmasIdsSql = turmasIds.length ? turmasIds.join(',') : String(tid);
+
+        const r = await pool.request().query(`
             SELECT 
                 u.id, u.nome, u.ra, u.email, u.id_turma,
                 t.nome_turma AS nome_turma_atual,
-                CAST(CASE WHEN u.id_turma = @tid THEN 1 ELSE 0 END AS BIT) AS nesta_turma
+                CAST(CASE WHEN u.id_turma IN (${turmasIdsSql}) THEN 1 ELSE 0 END AS BIT) AS nesta_turma
             FROM Usuarios u
             LEFT JOIN Turmas t ON u.id_turma = t.id
             WHERE LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = N'aluno'
@@ -1159,7 +1203,7 @@ app.get('/admin/turmas/:id/elenco-alunos-edicao', async (req, res) => {
         );
         res.json({
             success: true,
-            turma: cab.recordset[0],
+            turma: turmaBase,
             lista,
         });
     } catch (err) {
@@ -1168,8 +1212,8 @@ app.get('/admin/turmas/:id/elenco-alunos-edicao', async (req, res) => {
 });
 
 /**
- * Define quais alunos fazem parte desta turma (id_turma). Demais alunos que estavam só nesta turma saem.
- * Alunos selecionados que estavam em outra turma são movidos para esta.
+ * Define quais alunos fazem parte deste curso inteiro.
+ * Como o cadastro atual guarda um único id_turma no aluno, o vínculo fica no primeiro período do curso.
  * Body: { "ids": [1, 2, ...] } (apenas tipo aluno).
  */
 app.put('/admin/turmas/:id/membros-alunos', async (req, res) => {
@@ -1183,20 +1227,37 @@ app.put('/admin/turmas/:id/membros-alunos', async (req, res) => {
         : [];
     try {
         const pool = await sql.connect(dbConfig);
-        const cab = await pool.request().input('tid', sql.Int, tid).query('SELECT id FROM Turmas WHERE id = @tid');
+        const cab = await pool.request().input('tid', sql.Int, tid).query('SELECT id, nome_turma, periodo FROM Turmas WHERE id = @tid');
         if (!cab.recordset.length) {
             return res.status(404).json({ success: false, message: 'Turma não encontrada.' });
         }
+        const turmaBase = cab.recordset[0];
+        const turmasCurso = await pool.request()
+            .input('nomeTurma', sql.NVarChar, turmaBase.nome_turma || '')
+            .input('periodo', sql.VarChar, turmaBase.periodo || '')
+            .query(`
+                SELECT id
+                FROM Turmas
+                WHERE periodo = @periodo
+                  AND LEFT(nome_turma, CHARINDEX(' - ', nome_turma + ' - ') - 1)
+                      = LEFT(@nomeTurma, CHARINDEX(' - ', @nomeTurma + ' - ') - 1)
+                ORDER BY id ASC
+            `);
+        const turmasIds = (turmasCurso.recordset || []).map((t) => Number(t.id)).filter(Boolean);
+        if (turmasIds.length === 0) {
+            return res.status(404).json({ success: false, message: 'Nenhum período encontrado para este curso.' });
+        }
+        const turmaDestino = turmasIds[0];
+        const turmasIdsSql = turmasIds.join(',');
 
         const transaction = new sql.Transaction(pool);
         await transaction.begin();
         try {
-            await new sql.Request(transaction)
-                .input('tid', sql.Int, tid)
-                .query(`
-                    UPDATE Usuarios SET id_turma = NULL
-                    WHERE id_turma = @tid AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = N'aluno'
-                `);
+            await new sql.Request(transaction).query(`
+                UPDATE Usuarios SET id_turma = NULL
+                WHERE id_turma IN (${turmasIdsSql})
+                  AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = N'aluno'
+            `);
 
             if (ids.length > 0) {
                 const idsStr = ids.join(',');
@@ -1212,7 +1273,7 @@ app.put('/admin/turmas/:id/membros-alunos', async (req, res) => {
                         message: 'Um ou mais IDs não correspondem a usuários do tipo aluno.',
                     });
                 }
-                await new sql.Request(transaction).input('tid', sql.Int, tid).query(`
+                await new sql.Request(transaction).input('tid', sql.Int, turmaDestino).query(`
                     UPDATE Usuarios SET id_turma = @tid
                     WHERE id IN (${idsStr}) AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = N'aluno'
                 `);
@@ -1222,7 +1283,7 @@ app.put('/admin/turmas/:id/membros-alunos', async (req, res) => {
             await transaction.rollback().catch(() => {});
             throw e;
         }
-        res.json({ success: true, message: 'Alunos desta turma atualizados.', total_vinculados: ids.length });
+        res.json({ success: true, message: 'Alunos do curso inteiro atualizados.', total_vinculados: ids.length });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }
@@ -1586,6 +1647,164 @@ app.get('/professor/:id/turmas', async (req, res) => {
     }
 });
 
+app.get('/professor/:id/materias', async (req, res) => {
+    const idProfessor = parseInt(req.params.id, 10);
+    if (Number.isNaN(idProfessor)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const result = await pool.request().input('id', sql.Int, idProfessor).query(`
+            SELECT DISTINCT
+                m.id,
+                m.nome_materia,
+                t.id AS id_turma,
+                t.nome_turma,
+                t.periodo
+            FROM Grade_Curricular_Conteudos gcc
+            INNER JOIN Materias m ON m.id = gcc.id_materia
+            INNER JOIN Turmas t ON t.id = gcc.id_turma
+            WHERE gcc.id_professor = @id
+            ORDER BY m.nome_materia ASC, t.nome_turma ASC
+        `);
+        const mapa = new Map();
+        for (const row of result.recordset || []) {
+            const id = Number(row.id);
+            if (!mapa.has(id)) {
+                mapa.set(id, {
+                    id,
+                    nome_materia: row.nome_materia,
+                    turmas_ids: [],
+                    turmas_nomes: '',
+                    turmas: [],
+                });
+            }
+            const item = mapa.get(id);
+            item.turmas_ids.push(Number(row.id_turma));
+            item.turmas.push({
+                id: Number(row.id_turma),
+                nome_turma: row.nome_turma,
+                periodo: row.periodo,
+            });
+        }
+        const lista = Array.from(mapa.values()).map((m) => ({
+            ...m,
+            turmas_nomes: m.turmas.map((t) => t.nome_turma).join(', '),
+        }));
+        res.json({ success: true, lista });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/professor/:pid/trabalhos', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    if (Number.isNaN(pid)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        await garantirTabelaTrabalhosNotas(pool);
+        const r = await pool.request().input('p', sql.Int, pid).query(`
+            SELECT TOP 200 tn.id, tn.id_aluno, tn.id_turma, tn.id_materia, tn.titulo, tn.descricao,
+                   CAST(tn.nota_zero_dez AS DECIMAL(10,2)) AS nota_zero_dez,
+                   CONVERT(varchar(19), tn.atualizado_em, 120) AS atualizado_em,
+                   a.nome AS nome_aluno, a.ra AS ra_aluno,
+                   m.nome_materia, t.nome_turma, t.periodo AS turno_turma
+            FROM Trabalhos_Notas tn
+            INNER JOIN Usuarios a ON a.id = tn.id_aluno
+            INNER JOIN Materias m ON m.id = tn.id_materia
+            INNER JOIN Turmas t ON t.id = tn.id_turma
+            WHERE tn.id_professor = @p
+            ORDER BY tn.atualizado_em DESC
+        `);
+        res.json({ success: true, lista: dp.mapListaPii(r.recordset || []) });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/professor/:pid/trabalhos', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    const idAluno = parseInt(req.body?.id_aluno, 10);
+    const idTurma = parseInt(req.body?.id_turma, 10);
+    const idMateria = parseInt(req.body?.id_materia, 10);
+    const titulo = String(req.body?.titulo || '').trim();
+    const descricao = String(req.body?.descricao || '').trim();
+    const nota = Number(req.body?.nota_zero_dez);
+    if ([pid, idAluno, idTurma, idMateria].some((n) => Number.isNaN(n)) || !titulo) {
+        return res.status(400).json({ success: false, message: 'Informe aluno, turma, matéria e título do trabalho.' });
+    }
+    if (!Number.isFinite(nota) || nota < 0 || nota > 10) {
+        return res.status(400).json({ success: false, message: 'Informe uma nota entre 0 e 10.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        await garantirTabelaTrabalhosNotas(pool);
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, pid)
+            .input('t', sql.Int, idTurma)
+            .input('m', sql.Int, idMateria)
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_turma = @t AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria nesta grade.' });
+        }
+        const vAluno = await pool.request()
+            .input('a', sql.Int, idAluno)
+            .input('t', sql.Int, idTurma)
+            .query(`
+                SELECT u.id
+                FROM Usuarios u
+                INNER JOIN Turmas tu ON tu.id = u.id_turma
+                INNER JOIN Turmas alvo ON alvo.id = @t
+                WHERE u.id = @a
+                  AND LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
+                  AND tu.periodo = alvo.periodo
+                  AND LEFT(tu.nome_turma, CHARINDEX(' - ', tu.nome_turma + ' - ') - 1)
+                      = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
+            `);
+        if (!vAluno.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Aluno não pertence a este curso.' });
+        }
+        const out = await pool.request()
+            .input('a', sql.Int, idAluno)
+            .input('p', sql.Int, pid)
+            .input('t', sql.Int, idTurma)
+            .input('m', sql.Int, idMateria)
+            .input('tit', sql.NVarChar(200), titulo)
+            .input('des', sql.NVarChar(500), descricao || null)
+            .input('nota', sql.Decimal(5, 2), nota)
+            .query(`
+                INSERT INTO Trabalhos_Notas (id_aluno, id_professor, id_turma, id_materia, titulo, descricao, nota_zero_dez)
+                OUTPUT INSERTED.id
+                VALUES (@a, @p, @t, @m, @tit, @des, @nota)
+            `);
+        res.status(201).json({ success: true, message: 'Nota de trabalho lançada.', id: out.recordset[0]?.id });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.delete('/professor/:pid/trabalhos/:id', async (req, res) => {
+    const pid = parseInt(req.params.pid, 10);
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(pid) || Number.isNaN(id)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        await garantirTabelaTrabalhosNotas(pool);
+        const del = await pool.request().input('p', sql.Int, pid).input('id', sql.Int, id).query(`
+            DELETE FROM Trabalhos_Notas WHERE id = @id AND id_professor = @p
+        `);
+        const n = Array.isArray(del.rowsAffected) ? del.rowsAffected[0] : del.rowsAffected;
+        if (!n) return res.status(404).json({ success: false, message: 'Trabalho não encontrado.' });
+        res.json({ success: true, message: 'Trabalho removido.' });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 /** Provas deste professor vinculadas à turma (para correção por aluno/turma). */
 app.get('/professor/:pid/turmas/:tid/provas', async (req, res) => {
     const pid = parseInt(req.params.pid, 10);
@@ -1642,7 +1861,12 @@ app.get('/professor/:pid/turmas/:tid/alunos', async (req, res) => {
         const r = await pool.request().input('t', sql.Int, tid).query(`
             SELECT u.id, u.nome, u.ra
             FROM Usuarios u
-            WHERE u.id_turma = @t AND LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
+            INNER JOIN Turmas tu ON tu.id = u.id_turma
+            INNER JOIN Turmas alvo ON alvo.id = @t
+            WHERE LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
+              AND tu.periodo = alvo.periodo
+              AND LEFT(tu.nome_turma, CHARINDEX(' - ', tu.nome_turma + ' - ') - 1)
+                  = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
         `);
         const lista = dp.ordenarPorCampo(dp.mapListaPii(r.recordset || []), 'nome');
         res.json({ success: true, lista });
@@ -2051,11 +2275,16 @@ app.get('/aluno/:aid/materiais', async (req, res) => {
         const r = await pool.request().input('t', sql.Int, tid).query(`
             SELECT tm.id, tm.titulo, tm.descricao, tm.nome_arquivo, tm.mime_type,
                    CONVERT(varchar(19), tm.dt_publicacao, 120) AS dt_publicacao,
-                   tm.id_materia, m.nome_materia, u.nome AS nome_professor
+                   tm.id_materia, m.nome_materia, u.nome AS nome_professor,
+                   tmat.nome_turma, tmat.periodo AS turno_turma
             FROM Turma_Materiais tm
+            INNER JOIN Turmas tmat ON tmat.id = tm.id_turma
+            INNER JOIN Turmas alvo ON alvo.id = @t
             INNER JOIN Usuarios u ON tm.id_professor = u.id
             LEFT JOIN Materias m ON tm.id_materia = m.id
-            WHERE tm.id_turma = @t
+            WHERE tmat.periodo = alvo.periodo
+              AND LEFT(tmat.nome_turma, CHARINDEX(' - ', tmat.nome_turma + ' - ') - 1)
+                  = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
             ORDER BY tm.dt_publicacao DESC
         `);
         res.json({ success: true, lista: dp.mapListaPii(r.recordset || []) });
@@ -2093,7 +2322,12 @@ app.get('/aluno/:aid/materiais/:mid/arquivo', async (req, res) => {
         const r = await pool.request().input('mid', sql.Int, mid).input('t', sql.Int, tid).query(`
             SELECT tm.arquivo, tm.mime_type, tm.nome_arquivo
             FROM Turma_Materiais tm
-            WHERE tm.id = @mid AND tm.id_turma = @t
+            INNER JOIN Turmas tmat ON tmat.id = tm.id_turma
+            INNER JOIN Turmas alvo ON alvo.id = @t
+            WHERE tm.id = @mid
+              AND tmat.periodo = alvo.periodo
+              AND LEFT(tmat.nome_turma, CHARINDEX(' - ', tmat.nome_turma + ' - ') - 1)
+                  = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
         `);
         if (!r.recordset.length) {
             return res.status(404).send('Não encontrado');
@@ -2439,12 +2673,18 @@ app.post(
                 .input('ida', sql.Int, idAluno)
                 .input('t', sql.Int, tid)
                 .query(`
-                    SELECT id FROM Usuarios
-                    WHERE id = @ida AND id_turma = @t
-                      AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = 'aluno'
+                    SELECT u.id
+                    FROM Usuarios u
+                    INNER JOIN Turmas tu ON tu.id = u.id_turma
+                    INNER JOIN Turmas alvo ON alvo.id = @t
+                    WHERE u.id = @ida
+                      AND LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
+                      AND tu.periodo = alvo.periodo
+                      AND LEFT(tu.nome_turma, CHARINDEX(' - ', tu.nome_turma + ' - ') - 1)
+                          = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
                 `);
             if (!va.recordset.length) {
-                return res.status(404).json({ success: false, message: 'Aluno não encontrado nesta turma.' });
+                return res.status(404).json({ success: false, message: 'Aluno não encontrado neste curso.' });
             }
 
             let statusPrevio;
@@ -2706,13 +2946,23 @@ app.get('/aluno/:id/resumo', async (req, res) => {
                            CONVERT(varchar(10), e.data_evento, 23) AS data_evento,
                            e.hora
                     FROM Agenda_Eventos e
-                    WHERE e.id_turma = @tid AND e.data_evento >= CAST(GETDATE() AS DATE)
+                    INNER JOIN Turmas te ON te.id = e.id_turma
+                    INNER JOIN Turmas alvo ON alvo.id = @tid
+                    WHERE e.data_evento >= CAST(GETDATE() AS DATE)
+                      AND te.periodo = alvo.periodo
+                      AND LEFT(te.nome_turma, CHARINDEX(' - ', te.nome_turma + ' - ') - 1)
+                          = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
                     ORDER BY e.data_evento ASC, ISNULL(e.hora, '') ASC
                 `);
                 proximosEventos = r.recordset || [];
                 const c = await pool.request().input('tid', sql.Int, aluno.id_turma).query(`
                     SELECT COUNT(*) AS n FROM Agenda_Eventos
-                    WHERE id_turma = @tid AND tipo = 'prova' AND data_evento >= CAST(GETDATE() AS DATE)
+                    INNER JOIN Turmas te ON te.id = Agenda_Eventos.id_turma
+                    INNER JOIN Turmas alvo ON alvo.id = @tid
+                    WHERE tipo = 'prova' AND data_evento >= CAST(GETDATE() AS DATE)
+                      AND te.periodo = alvo.periodo
+                      AND LEFT(te.nome_turma, CHARINDEX(' - ', te.nome_turma + ' - ') - 1)
+                          = LEFT(alvo.nome_turma, CHARINDEX(' - ', alvo.nome_turma + ' - ') - 1)
                 `);
                 totalProvasFuturas = c.recordset[0]?.n ?? 0;
             } catch (e) {
@@ -2751,6 +3001,170 @@ app.get('/aluno/:id/resumo', async (req, res) => {
         });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/aluno/:id/boletim', async (req, res) => {
+    const idAluno = parseInt(req.params.id, 10);
+    if (Number.isNaN(idAluno)) {
+        return res.status(400).json({ success: false, message: 'ID inválido.' });
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const u = await pool.request().input('uid', sql.Int, idAluno).query(`
+            SELECT u.id, u.nome, u.id_turma, t.nome_turma, t.periodo AS turno_turma
+            FROM Usuarios u
+            LEFT JOIN Turmas t ON u.id_turma = t.id
+            WHERE u.id = @uid AND LOWER(LTRIM(RTRIM(ISNULL(u.tipo, '')))) = 'aluno'
+        `);
+        if (!u.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Aluno não encontrado.' });
+        }
+        const aluno = dp.descriptografarCamposPii(u.recordset[0]);
+        if (!aluno.id_turma) {
+            return res.json({
+                success: true,
+                boletim: {
+                    turma: null,
+                    turno_turma: null,
+                    materias: [],
+                },
+                message: 'Aluno ainda não está vinculado a um curso.',
+            });
+        }
+
+        const materiasRes = await pool.request().input('tid', sql.Int, aluno.id_turma).query(`
+            SELECT gcc.id_turma, gcc.id_materia, m.nome_materia,
+                   gcc.conteudo_semestre, gcc.conteudo_bimestre_1, gcc.conteudo_bimestre_2,
+                   gcc.id_professor, prof.nome AS nome_professor,
+                   gcc.ementa_pdf_nome,
+                   CAST(CASE WHEN gcc.ementa_pdf IS NULL THEN 0 ELSE 1 END AS BIT) AS tem_ementa_pdf
+            FROM Grade_Curricular_Conteudos gcc
+            INNER JOIN Materias m ON m.id = gcc.id_materia
+            LEFT JOIN Usuarios prof ON prof.id = gcc.id_professor
+            WHERE gcc.id_turma = @tid
+            ORDER BY m.nome_materia ASC
+        `);
+
+        await garantirTabelaTrabalhosNotas(pool);
+
+        const provasRes = await pool.request().input('aid', sql.Int, idAluno).input('tid', sql.Int, aluno.id_turma).query(`
+            SELECT p.id_materia,
+                   p.id AS id_prova,
+                   p.titulo,
+                   CAST(c.nota_zero_dez AS DECIMAL(10,2)) AS nota_zero_dez,
+                   CONVERT(varchar(19), c.atualizado_em, 120) AS atualizado_em
+            FROM Correcoes_Prova_Omr c
+            INNER JOIN Provas p ON p.id = c.id_prova
+            WHERE c.id_aluno = @aid AND c.id_turma = @tid
+            ORDER BY p.id_materia ASC, c.atualizado_em DESC
+        `);
+        /** Uma prova por matéria no boletim: usa a correção (gabarito) mais recente. */
+        const provaPorMateria = {};
+        const totalCorrecoesPorMateria = {};
+        for (const row of provasRes.recordset || []) {
+            const idMateria = Number(row.id_materia);
+            totalCorrecoesPorMateria[idMateria] = (totalCorrecoesPorMateria[idMateria] || 0) + 1;
+            if (!provaPorMateria[idMateria]) {
+                provaPorMateria[idMateria] = {
+                    id_prova: Number(row.id_prova),
+                    titulo: row.titulo,
+                    nota_zero_dez: row.nota_zero_dez != null ? Number(row.nota_zero_dez) : null,
+                    atualizado_em: row.atualizado_em,
+                };
+            }
+        }
+
+        const trabalhosRes = await pool.request().input('aid', sql.Int, idAluno).input('tid', sql.Int, aluno.id_turma).query(`
+            SELECT id, id_materia, titulo, descricao,
+                   CAST(nota_zero_dez AS DECIMAL(10,2)) AS nota_zero_dez,
+                   CONVERT(varchar(19), atualizado_em, 120) AS atualizado_em
+            FROM Trabalhos_Notas
+            WHERE id_aluno = @aid AND id_turma = @tid
+            ORDER BY atualizado_em ASC
+        `);
+        const trabalhosPorMateria = {};
+        for (const row of trabalhosRes.recordset || []) {
+            const idMateria = Number(row.id_materia);
+            if (!trabalhosPorMateria[idMateria]) trabalhosPorMateria[idMateria] = [];
+            trabalhosPorMateria[idMateria].push({
+                id: Number(row.id),
+                titulo: row.titulo,
+                descricao: row.descricao || '',
+                nota_zero_dez: row.nota_zero_dez != null ? Number(row.nota_zero_dez) : null,
+                atualizado_em: row.atualizado_em,
+            });
+        }
+
+        const materias = dp.mapListaPii(materiasRes.recordset || []).map((m) => {
+            const idMateria = Number(m.id_materia);
+            const prova = provaPorMateria[idMateria] || null;
+            const trabalhos = trabalhosPorMateria[idMateria] || [];
+            const notasValidas = [prova, ...trabalhos]
+                .filter(Boolean)
+                .map((n) => n.nota_zero_dez)
+                .filter((n) => n != null && Number.isFinite(Number(n)))
+                .map(Number);
+            const media = notasValidas.length
+                ? Math.round((notasValidas.reduce((a, b) => a + b, 0) / notasValidas.length) * 100) / 100
+                : null;
+            return {
+                id_materia: idMateria,
+                nome_materia: m.nome_materia,
+                id_professor: m.id_professor ? Number(m.id_professor) : null,
+                nome_professor: m.nome_professor || '',
+                conteudo_semestre: m.conteudo_semestre || '',
+                conteudo_bimestre_1: m.conteudo_bimestre_1 || '',
+                conteudo_bimestre_2: m.conteudo_bimestre_2 || '',
+                tem_ementa_pdf: Boolean(m.tem_ementa_pdf),
+                ementa_pdf_nome: m.ementa_pdf_nome || '',
+                total_correcoes: totalCorrecoesPorMateria[idMateria] || 0,
+                prova,
+                trabalhos,
+                media,
+            };
+        });
+
+        res.json({
+            success: true,
+            boletim: {
+                turma: aluno.nome_turma || null,
+                turno_turma: aluno.turno_turma || null,
+                id_turma: aluno.id_turma,
+                materias,
+            },
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/aluno/:aid/boletim/materias/:idMateria/ementa-pdf', async (req, res) => {
+    const idAluno = parseInt(req.params.aid, 10);
+    const idMateria = parseInt(req.params.idMateria, 10);
+    if (Number.isNaN(idAluno) || Number.isNaN(idMateria)) {
+        return res.status(400).send('IDs inválidos.');
+    }
+    try {
+        const pool = await sql.connect(dbConfig);
+        const u = await pool.request().input('uid', sql.Int, idAluno).query(`
+            SELECT id_turma FROM Usuarios
+            WHERE id = @uid AND LOWER(LTRIM(RTRIM(ISNULL(tipo, '')))) = 'aluno'
+        `);
+        const tid = u.recordset[0]?.id_turma;
+        if (!tid) return res.status(404).send('Aluno sem curso.');
+        const r = await pool.request().input('t', sql.Int, tid).input('m', sql.Int, idMateria).query(`
+            SELECT ementa_pdf, ementa_pdf_nome, ementa_pdf_mime
+            FROM Grade_Curricular_Conteudos
+            WHERE id_turma = @t AND id_materia = @m AND ementa_pdf IS NOT NULL
+        `);
+        if (!r.recordset.length) return res.status(404).send('Ementa não encontrada.');
+        const row = r.recordset[0];
+        res.setHeader('Content-Type', row.ementa_pdf_mime || 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${String(row.ementa_pdf_nome || 'ementa.pdf').replace(/"/g, '')}"`);
+        res.send(row.ementa_pdf);
+    } catch (err) {
+        res.status(500).send(err.message);
     }
 });
 
@@ -3652,7 +4066,19 @@ app.get('/usuario/:id/agenda', async (req, res) => {
             if (!u.id_turma) {
                 return res.json({ success: true, lista: [] });
             }
-            turmaIds = [u.id_turma];
+            const rCurso = await pool.request()
+                .input('tid', sql.Int, u.id_turma)
+                .query(`
+                    SELECT rel.id
+                    FROM Turmas base
+                    INNER JOIN Turmas rel
+                        ON rel.periodo = base.periodo
+                       AND LEFT(rel.nome_turma, CHARINDEX(' - ', rel.nome_turma + ' - ') - 1)
+                           = LEFT(base.nome_turma, CHARINDEX(' - ', base.nome_turma + ' - ') - 1)
+                    WHERE base.id = @tid
+                    ORDER BY rel.nome_turma ASC
+                `);
+            turmaIds = rCurso.recordset.map((x) => x.id);
         } else if (u.tipo_lc === 'professor') {
             const rTur = await pool.request()
                 .input('uid', sql.Int, userId)

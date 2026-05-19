@@ -20,6 +20,7 @@ import CorrigirProvaProfessor from './CorrigirProvaProfessor';
 import CalendarioAcademico from '../CalendarioAcademico';
 import MateriaisTurmaProfessor from './MateriaisTurmaProfessor';
 import MediasTurmasProfessor from './MediasTurmasProfessor';
+import LancamentoTrabalhosProfessor from './LancamentoTrabalhosProfessor';
 
 const TIPO_INFO = {
   prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
@@ -155,6 +156,9 @@ export default function HomeProfessor({ user, onLogout }) {
   if (subtela === 'mediasTurmas') {
     return <MediasTurmasProfessor user={user} onBack={() => setSubtela('home')} />;
   }
+  if (subtela === 'trabalhos') {
+    return <LancamentoTrabalhosProfessor user={user} onBack={() => setSubtela('home')} />;
+  }
 
   const totais = {
     provas: resumo?.total_provas ?? 0,
@@ -210,6 +214,7 @@ export default function HomeProfessor({ user, onLogout }) {
           {[
             { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
             { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
+            { k: 'trabalhos', label: 'Trabalhos', icon: 'file-document-edit-outline', cor: '#1565C0' },
             { k: 'mediasTurmas', label: 'Médias', icon: 'school-outline', cor: '#00695C' },
             { k: 'corrigirProva', label: 'Corrigir', icon: 'scan-helper', cor: '#00897B' },
             { k: 'criarProva', label: 'Nova prova', icon: 'file-plus', cor: '#C62828' },
@@ -358,6 +363,19 @@ export default function HomeProfessor({ user, onLogout }) {
             <Text style={styles.cardTitle}>Médias por turmas</Text>
             <Text style={styles.cardSubtitle}>
               Notas (0–10) por prova já corrigida por foto; conferir médias e ajustar manualmente quando fizer falta.
+            </Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('trabalhos')}>
+          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
+            <MaterialCommunityIcons name="file-document-edit-outline" size={32} color={blueTheme.secondary} />
+          </View>
+          <View style={styles.cardInfo}>
+            <Text style={styles.cardTitle}>Notas de trabalhos</Text>
+            <Text style={styles.cardSubtitle}>
+              Lance trabalhos individuais com nome, aluno e nota para aparecer no boletim.
             </Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />

@@ -4,4 +4,4 @@ const IP_FIXO = '10.160.1.93'; // Quando mudar de rede, você só mexe aqui!
 
 export const getApiUrl = async () => {
   return `http://${IP_FIXO}:${PORT}`;
-}; 
+};

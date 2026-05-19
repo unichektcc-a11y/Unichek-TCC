@@ -17,6 +17,7 @@ import { lerJsonResposta } from '../../utils/fetchJson';
 import CalendarioAcademico from '../CalendarioAcademico';
 import MateriaisAluno from './MateriaisAluno';
 import CorrecoesProvaAluno from './CorrecoesProvaAluno';
+import BoletimAluno from './BoletimAluno';
 
 const TIPO_INFO = {
   prova: { icone: 'clipboard-text-outline', cor: '#C62828', label: 'Prova' },
@@ -95,6 +96,7 @@ export default function HomeAluno({ user, onLogout }) {
   const atalhosAluno = [
     { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
     { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
+    { k: 'boletim', label: 'Boletim', icon: 'certificate-outline', cor: '#00897B' },
     { k: 'correcoes', label: 'Notas', icon: 'chart-box-outline', cor: '#7B1FA2' },
   ];
 
@@ -105,6 +107,10 @@ export default function HomeAluno({ user, onLogout }) {
     }
     if (k === 'materiais') {
       setSubtela('materiais');
+      return;
+    }
+    if (k === 'boletim') {
+      setSubtela('boletim');
       return;
     }
     if (k === 'correcoes') {
@@ -118,6 +124,10 @@ export default function HomeAluno({ user, onLogout }) {
 
   if (subtela === 'materiais') {
     return <MateriaisAluno user={user} onBack={() => setSubtela('home')} />;
+  }
+
+  if (subtela === 'boletim') {
+    return <BoletimAluno user={user} onBack={() => setSubtela('home')} />;
   }
 
   if (subtela === 'calendario') {
@@ -308,6 +318,19 @@ export default function HomeAluno({ user, onLogout }) {
             <Text style={styles.cardTitle}>Notas e gabaritos</Text>
             <Text style={styles.cardSubtitle}>
               Histórico de notas das provas corrigidas e acesso ao gabarito oficial com suas marcações.
+            </Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.card} onPress={() => setSubtela('boletim')}>
+          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
+            <MaterialCommunityIcons name="certificate-outline" size={32} color={greenTheme.secondary} />
+          </View>
+          <View style={styles.cardInfo}>
+            <Text style={styles.cardTitle}>Boletim do semestre</Text>
+            <Text style={styles.cardSubtitle}>
+              Matérias da grade atual, professores, ementas e médias publicadas.
             </Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />

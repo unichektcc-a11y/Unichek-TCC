@@ -155,14 +155,9 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
     setLoading(true);
     try {
       const baseUrl = await getApiUrl();
-      const resMat = await fetch(`${baseUrl}/admin/materias`);
+      const resMat = await fetch(`${baseUrl}/professor/${pid}/materias`);
       const jMat = await resMat.json();
-      const minhasMat = jMat.success
-        ? jMat.lista.filter((m) =>
-            (m.professores_ids || []).some((fid) => Number(fid) === Number(pid)),
-          )
-        : [];
-      setMaterias(minhasMat);
+      setMaterias(jMat.success ? jMat.lista || [] : []);
       if (!jMat.success && jMat.message) Alert.alert('Aviso', jMat.message);
     } catch {
       Alert.alert('Erro', 'Não foi possível carregar as matérias.');

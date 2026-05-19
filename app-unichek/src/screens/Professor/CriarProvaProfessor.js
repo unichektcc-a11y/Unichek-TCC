@@ -258,7 +258,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
     try {
       const baseUrl = await getApiUrl();
       const [resMat, resTur, resProvas] = await Promise.all([
-        fetch(`${baseUrl}/admin/materias`),
+        fetch(`${baseUrl}/professor/${pid}/materias`),
         fetch(`${baseUrl}/professor/${pid}/turmas`),
         fetch(`${baseUrl}/professor/${pid}/provas`),
       ]);
@@ -266,12 +266,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
       const jTur = (await lerJsonResposta(resTur)).data || {};
       const jProv = (await lerJsonResposta(resProvas)).data || {};
 
-      const minhasMat = jMat.success
-        ? jMat.lista.filter((m) =>
-            (m.professores_ids || []).some((fid) => Number(fid) === Number(pid)),
-          )
-        : [];
-      setMaterias(minhasMat);
+      setMaterias(jMat.success ? jMat.lista || [] : []);
 
       const turOk = jTur.success ? jTur.lista : [];
       setTurmasProfessor(turOk);
