@@ -46,6 +46,8 @@ const TABLE_Y_SWEEP = [
 const BUBBLE_CENTER_X_SWEEP = [0.44, 0.465, 0.49, 0.515];
 const BUBBLE_CENTER_Y_OFFSETS = [-0.14, -0.07, 0, 0.07, 0.14];
 const FIRST_ROW_CENTER_Y_OFFSETS = [-0.36, -0.28, -0.2, -0.12, -0.04, 0.04, 0.12, 0.2, 0.28, 0.36];
+/** Varredura vertical ampla (1ª/última linha e linhas do meio mal alinhadas na foto). */
+const ALL_ROW_CENTER_Y_OFFSETS = [...new Set([...BUBBLE_CENTER_Y_OFFSETS, ...FIRST_ROW_CENTER_Y_OFFSETS])];
 
 const MIN_PEAK_ABOVE_MEDIAN = 16;
 const MIN_GAP_BEST_SECOND = 7;
@@ -54,6 +56,10 @@ const CERT_GAP = 16;
 const CERT_PEAK = 26;
 const MULTI_MIN_DARK_FRAC = 0.16;
 const MULTI_MAX_GAP = 9;
+/** Múltipla marcação: duas bolhas com tinta forte na mesma linha (sem varredura Y ampla). */
+const MULTI_MARK_MIN_DARK = 0.12;
+const MULTI_MARK_MIN_REL_SCORE = 9;
+const MULTI_SECOND_VS_BEST_DARK = 0.52;
 
 async function carregarGrey(imageBuffer, maxLado, normalize = false) {
     let img = sharp(imageBuffer)
@@ -411,7 +417,31 @@ function statsCentroBolha(data, w, h, cx, cy, r) {
     return { mean, darkFrac, min, score, roi: { cx, cy, r } };
 }
 
-function statsCentroBolhaMelhorY(data, w, h, cx, cy, r, rowH, offsets = BUBBLE_CENTER_Y_OFFSETS) {
+/**
+ * Quantas alternativas parecem marcadas na mesma linha (≥2 → inválido).
+ * Usa darkFrac/score no centro da linha (sem varrer Y), para não confundir com a linha de cima/baixo.
+ */
+function contarBolhasMarcadasNaLinha(darkFracs, scores) {
+    const med = median(scores);
+    const marcadas = [];
+    for (let i = 0; i < 5; i++) {
+        const d = darkFracs[i] || 0;
+        const rel = (scores[i] || 0) - med;
+        if (d >= MULTI_MARK_MIN_DARK && rel >= MULTI_MARK_MIN_REL_SCORE) marcadas.push(i);
+    }
+    if (marcadas.length < 2) return marcadas.length;
+
+    const porDark = darkFracs
+        .map((d, i) => ({ d, i }))
+        .filter(({ i }) => marcadas.includes(i))
+        .sort((a, b) => b.d - a.d);
+    if (porDark.length >= 2 && porDark[1].d < porDark[0].d * MULTI_SECOND_VS_BEST_DARK) {
+        return 1;
+    }
+    return marcadas.length;
+}
+
+function statsCentroBolhaMelhorY(data, w, h, cx, cy, r, rowH, offsets = ALL_ROW_CENTER_Y_OFFSETS) {
     let best = null;
     let bestScore = -Infinity;
     for (const off of offsets) {
@@ -434,17 +464,22 @@ function lerLinhaTabelaUnica(data, w, h, geom, rowIdx) {
     const ry1 = y0 + (rowIdx + 1) * rowH - rowH * rowPad;
     const cy = (ry0 + ry1) / 2;
     const radius = clamp(Math.min(optW * 0.043, rowH * 0.23), 6, 22);
-    const yOffsets = rowIdx === 0 ? FIRST_ROW_CENTER_Y_OFFSETS : BUBBLE_CENTER_Y_OFFSETS;
+    const yOffsetsLeitura =
+        rowIdx === 0 || rowIdx === n - 1 ? ALL_ROW_CENTER_Y_OFFSETS : BUBBLE_CENTER_Y_OFFSETS;
 
     const stats = [];
+    const statsLinhaFixa = [];
     for (let col = 0; col < 5; col++) {
         const cellX0 = x0 + qW + col * optW;
         const cx = cellX0 + optW * centerXFrac;
-        stats.push(statsCentroBolhaMelhorY(data, w, h, cx, cy, radius, rowH, yOffsets));
+        stats.push(statsCentroBolhaMelhorY(data, w, h, cx, cy, radius, rowH, yOffsetsLeitura));
+        statsLinhaFixa.push(statsCentroBolha(data, w, h, cx, cy, radius));
     }
 
     const scores = stats.map((s) => s.score);
     const darkFracs = stats.map((s) => s.darkFrac);
+    const scoresFixos = statsLinhaFixa.map((s) => s.score);
+    const darkFracsFixos = statsLinhaFixa.map((s) => s.darkFrac);
     const order = [0, 1, 2, 3, 4].sort((a, b) => scores[b] - scores[a]);
     const bestIdx = order[0];
     const secondIdx = order[1];
@@ -460,19 +495,23 @@ function lerLinhaTabelaUnica(data, w, h, geom, rowIdx) {
     let escolhida = '?';
     let certeza = false;
     let alerta_multi_marca = false;
-    if (peak >= MIN_PEAK_ABOVE_MEDIAN && gap >= MIN_GAP_BEST_SECOND && darkBest >= MIN_DARK_FRAC) {
+
+    const bolhasMarcadas = contarBolhasMarcadasNaLinha(darkFracsFixos, scoresFixos);
+
+    if (bolhasMarcadas >= 2) {
+        alerta_multi_marca = true;
+    } else if (peak >= MIN_PEAK_ABOVE_MEDIAN && gap >= MIN_GAP_BEST_SECOND && darkBest >= MIN_DARK_FRAC) {
         escolhida = LETRAS[bestIdx];
         certeza = gap >= CERT_GAP && peak >= CERT_PEAK;
-    }
-    if (
-        escolhida !== '?' &&
-        darkBest >= MULTI_MIN_DARK_FRAC &&
-        darkSecond >= MULTI_MIN_DARK_FRAC &&
-        gap <= MULTI_MAX_GAP
-    ) {
-        escolhida = '?';
-        certeza = false;
-        alerta_multi_marca = true;
+        if (
+            darkBest >= MULTI_MIN_DARK_FRAC &&
+            darkSecond >= MULTI_MIN_DARK_FRAC &&
+            gap <= MULTI_MAX_GAP
+        ) {
+            escolhida = '?';
+            certeza = false;
+            alerta_multi_marca = true;
+        }
     }
 
     const leituras = LETRAS.map((letra, i) => ({
@@ -496,6 +535,7 @@ function lerLinhaTabelaUnica(data, w, h, geom, rowIdx) {
             peak: Math.round(peak * 100) / 100,
             dark_best: Math.round(darkBest * 1000) / 1000,
             dark_second: Math.round(darkSecond * 1000) / 1000,
+            bolhas_marcadas: bolhasMarcadas,
         },
     };
 }
@@ -676,4 +716,3 @@ async function analisarGabaritoCapaDemo(imageBuffer, numQuestoes) {
 }
 
 module.exports = { analisarLinhaBolhasDemo, analisarGabaritoCapaDemo, LETRAS };
-

@@ -673,8 +673,10 @@ async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, id
         const gab = gabs[i];
         const cert = !!omr.certeza;
         if (omr.alerta_multi_marca) questoesMultiMarca += 1;
+        const multiMarca = !!omr.alerta_multi_marca;
         const leituraValida = leu && leu !== '?' && LETRAS_QUESTAO.includes(String(leu).toUpperCase().charAt(0));
-        const acertou = cert && leituraValida && String(leu).toUpperCase().charAt(0) === gab;
+        const acertou =
+            !multiMarca && cert && leituraValida && String(leu).toUpperCase().charAt(0) === gab;
         if (acertou) acertos += 1;
         questoes.push({
             ordem: i + 1,

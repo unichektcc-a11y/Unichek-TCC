@@ -57,6 +57,49 @@ function calcularNotaDeQuestoes(questoes) {
   return { nota: Math.round((acertos / n) * 1000) / 100, acertos };
 }
 
+/** Rótulo e ícone na lista «Por questão» (modo automático vs manual). */
+function resumoQuestaoOmr(q, modoRevisao) {
+  if (modoRevisao === 'manual') {
+    const le = q.leitura === '?' ? '?' : q.leitura;
+    return {
+      detalhe: `marcação ${le}`,
+      icon: q.leitura === '?' ? '…' : q.acertou ? '✓' : '✗',
+      incerto: q.leitura === '?',
+      erro: q.leitura !== '?' && !q.acertou,
+    };
+  }
+  if (q.alerta_multi_marca) {
+    return {
+      detalhe: 'múltiplas marcações (incorreta)',
+      icon: '✗',
+      incerto: false,
+      erro: true,
+    };
+  }
+  if (q.leitura === '?') {
+    return {
+      detalhe: 'sem marca detectada (incorreta)',
+      icon: '✗',
+      incerto: false,
+      erro: true,
+    };
+  }
+  if (!q.certeza) {
+    return {
+      detalhe: `leu ${q.leitura} (incerta)`,
+      icon: '…',
+      incerto: true,
+      erro: false,
+    };
+  }
+  return {
+    detalhe: `leu ${q.leitura}`,
+    icon: q.acertou ? '✓' : '✗',
+    incerto: false,
+    erro: !q.acertou,
+  };
+}
+
 function fmtNotaSlider(v) {
   return Number(v).toFixed(1).replace('.', ',');
 }
@@ -116,9 +159,6 @@ function EditorLeituraQuestao({ ordem, leituraAtual, onEscolher }) {
     </View>
   );
 }
-
-/** Limite compatível com a API (~1 MB em base64 nas imagens extras do PDF). */
-const LIMITE_CHARS_IMG_PDF_EXTRAS = 1_350_000;
 
 // ---------------------------------------------------------------------------
 // Guia amarelo da câmera (OMR) — ajuste manual aqui em CorrigirProvaProfessor.js
@@ -319,7 +359,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   /** Indica envio da prévia em curso (não bloqueia o obturador). */
   const [liveOmrEnviando, setLiveOmrEnviando] = useState(false);
   /** Figura opcional no PDF entre gabaritos e lista detalhada das questões. */
-  const [imagemPdfMeio, setImagemPdfMeio] = useState(null); // { uri, dataUrl }
   /** auto | manual — revisão após análise OMR */
   const [modoRevisao, setModoRevisao] = useState('auto');
   const [leiturasManuais, setLeiturasManuais] = useState(null);
@@ -527,7 +566,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
 
   useEffect(() => {
     setUltimoResultado(null);
-    setImagemPdfMeio(null);
     setModoRevisao('auto');
     setLeiturasManuais(null);
     setNotaSliderOverride(false);
@@ -591,35 +629,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     setNotaSliderOverride(false);
     setModoRevisao('manual');
   }, [ultimoResultado?.questoes, gabaritoOficial]);
-
-  const escolherImagemPdfMeio = useCallback(async () => {
-    try {
-      const r = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        quality: 0.72,
-        base64: true,
-      });
-      if (r.canceled) return;
-      const a = r.assets[0];
-      const mime = a.mimeType && String(a.mimeType).startsWith('image/') ? a.mimeType : 'image/jpeg';
-      if (!a.base64) {
-        Alert.alert('Imagem', 'Não foi possível processar o arquivo. Tente outra foto.');
-        return;
-      }
-      const dataUrl = `data:${mime};base64,${a.base64}`;
-      if (dataUrl.length > LIMITE_CHARS_IMG_PDF_EXTRAS) {
-        Alert.alert(
-          'Imagem grande demais',
-          'Use uma foto mais leve ou outro recorte (limite aproximado de 1 MB em base64).',
-        );
-        return;
-      }
-      setImagemPdfMeio({ uri: a.uri, dataUrl });
-    } catch (e) {
-      Alert.alert('Imagem', e?.message || 'Falha ao abrir a galeria.');
-    }
-  }, []);
 
   const postOmrTesteJson = useCallback(
     async (base64SemPrefixo, mime) => {
@@ -835,14 +844,10 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       const baseUrl = await getApiUrl();
       const url = `${baseUrl}/professor/${pid}/turmas/${tid}/provas/${idProva}/registrar-correcao-aluno/${aid}`;
 
-      const extrasPayload = {};
-      if (imagemPdfMeio?.dataUrl) extrasPayload.imagem_pdf_meio = imagemPdfMeio.dataUrl;
-
       if (fotoBase64) {
         const mimeFix = fotoMime && String(fotoMime).startsWith('image/') ? fotoMime : 'image/jpeg';
         const bodyJson = {
           imagem: `data:${mimeFix};base64,${fotoBase64}`,
-          ...extrasPayload,
           ...(revisaoManualParaApi ? { revisao_manual: revisaoManualParaApi } : {}),
         };
         const res = await fetch(url, {
@@ -873,13 +878,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           name: nomeArq.includes('.') ? nomeArq : `cartao.${ext}`,
           type: fotoMime || 'image/jpeg',
         });
-        const extrasForm = { ...extrasPayload };
         if (revisaoManualParaApi) {
-          extrasForm.revisao_manual = revisaoManualParaApi;
           form.append('revisao_manual', JSON.stringify(revisaoManualParaApi));
-        }
-        if (Object.keys(extrasForm).length) {
-          form.append('extras', JSON.stringify(extrasForm));
         }
         const res = await fetch(url, { method: 'POST', body: form });
         const raw = await res.text();
@@ -1333,13 +1333,14 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
               ) : null}
               {(ultimoResultado.questoes_sem_marca_detectada ?? 0) > 0 && modoRevisao !== 'manual' ? (
                 <Text style={styles.resultLinhaAviso}>
-                  {ultimoResultado.questoes_sem_marca_detectada} questão(ões) sem marca detectada (?).
+                  {ultimoResultado.questoes_sem_marca_detectada} questão(ões) sem marca na folha — contadas como
+                  incorretas.
                 </Text>
               ) : null}
               {(ultimoResultado.questoes_multi_marca ?? 0) > 0 && modoRevisao !== 'manual' ? (
                 <Text style={styles.resultLinhaAviso}>
-                  {ultimoResultado.questoes_multi_marca} questão(ões) com possíveis múltiplas marcações — conferir
-                  folha (tratadas como ?).
+                  {ultimoResultado.questoes_multi_marca} questão(ões) com múltiplas marcações — contadas como
+                  incorretas.
                 </Text>
               ) : null}
                   </>
@@ -1370,57 +1371,26 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                 <View style={styles.questoesWrap}>
                   <Text style={styles.questoesTit}>Por questão</Text>
 
-                  {analiseJaFeitaSemGravar ? (
-                    <View style={styles.pdfExtrasBox}>
-                      <Text style={styles.pdfExtrasTit}>Figuras extras no gabarito corrigido (PDF)</Text>
-                      <Text style={styles.pdfExtrasHint}>
-                        A foto tirada/enviada aqui já entra automaticamente no PDF do aluno. Opcionalmente, adicione uma
-                        figura geral antes do detalhe das questões.
-                      </Text>
-                      <TouchableOpacity style={styles.btnMiniOutline} onPress={escolherImagemPdfMeio}>
-                        <MaterialCommunityIcons name="image-plus-outline" size={22} color="#3949AB" />
-                        <Text style={styles.btnMiniOutlineTxt}>Imagem antes do texto das questões (PDF)</Text>
-                      </TouchableOpacity>
-                      {imagemPdfMeio ? (
-                        <View style={styles.miniPrevRow}>
-                          <Image source={{ uri: imagemPdfMeio.uri }} style={styles.miniPrevImg} resizeMode="cover" />
-                          <TouchableOpacity hitSlop={8} onPress={() => setImagemPdfMeio(null)}>
-                            <Text style={styles.miniLink}>Remover figura global</Text>
-                          </TouchableOpacity>
-                        </View>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  {(resultadoComManual?.questoes || ultimoResultado.questoes).map((q) => (
+                  {(resultadoComManual?.questoes || ultimoResultado.questoes).map((q) => {
+                    const resumo = resumoQuestaoOmr(q, modoRevisao);
+                    return (
                     <View key={q.ordem} style={styles.questaoBlocPdf}>
                       <View style={styles.questaoRow}>
                         <Text style={styles.questaoOrdem}>Q{q.ordem}</Text>
                         <Text style={styles.questaoDet}>
-                          {modoRevisao === 'manual'
-                            ? `marcação ${q.leitura === '?' ? '?' : q.leitura}`
-                            : q.alerta_multi_marca
-                              ? 'possíveis múltiplas marcas (?)'
-                              : q.leitura === '?'
-                                ? 'sem marca detectada (?)'
-                                : `leu ${q.leitura}`}
-                          {modoRevisao !== 'manual' && !q.certeza ? ' (incerta)' : ''} · gabarito {q.gabarito}
+                          {resumo.detalhe} · gabarito {q.gabarito}
                         </Text>
                         <Text
                           style={[
                             styles.questaoFlag,
-                            q.leitura === '?' || (modoRevisao !== 'manual' && (!q.certeza || q.alerta_multi_marca))
+                            resumo.incerto
                               ? styles.questaoIncerto
-                              : q.acertou
-                                ? styles.questaoOk
-                                : styles.questaoErr,
+                              : resumo.erro
+                                ? styles.questaoErr
+                                : styles.questaoOk,
                           ]}
                         >
-                          {q.leitura === '?' || (modoRevisao !== 'manual' && (!q.certeza || q.alerta_multi_marca))
-                            ? '…'
-                            : q.acertou
-                              ? '✓'
-                              : '✗'}
+                          {resumo.icon}
                         </Text>
                       </View>
                       {modoRevisao === 'manual' && analiseJaFeitaSemGravar ? (
@@ -1433,7 +1403,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                         />
                       ) : null}
                     </View>
-                  ))}
+                    );
+                  })}
                 </View>
               ) : (
                 <>
@@ -1739,33 +1710,6 @@ const styles = StyleSheet.create({
   questaoOk: { color: '#2E7D32' },
   questaoErr: { color: '#C62828' },
   questaoIncerto: { color: '#F57C00' },
-  pdfExtrasBox: {
-    marginBottom: 14,
-    padding: 12,
-    backgroundColor: '#F5F7FF',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#C5CAE9',
-  },
-  pdfExtrasTit: { fontSize: 13, fontWeight: 'bold', color: '#1A237E', marginBottom: 8 },
-  pdfExtrasHint: { fontSize: 12, color: '#546E7A', lineHeight: 18, marginBottom: 12 },
-  btnMiniOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#3949AB',
-    backgroundColor: '#FFF',
-    marginBottom: 8,
-    gap: 8,
-  },
-  btnMiniOutlineTxt: { fontSize: 13, fontWeight: '600', color: '#3949AB' },
-  miniPrevRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4, gap: 12 },
-  miniPrevImg: { width: 72, height: 72, borderRadius: 8, backgroundColor: '#EEE', borderWidth: 1, borderColor: '#E0E0E0' },
-  miniLink: { fontSize: 13, color: '#C62828', fontWeight: '600' },
   questaoBlocPdf: { marginBottom: 10 },
   camModalRoot: { flex: 1, backgroundColor: '#000' },
   camInstrWrap: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 6 },
