@@ -395,10 +395,10 @@ function estiloComum() {
     .omr-fid-bl { left: 0; bottom: 0; }
     .gab-col {
       flex: 0 0 auto;
-      width: 100%;
-      max-width: none;
+      width: calc(100% - 14mm);
+      max-width: calc(100% - 14mm);
       /** Margem direita um pouco maior que a esquerda — coluna E não encosta no tracejado. */
-      margin: 5mm 6mm 5mm 4.5mm;
+      margin: 5mm 8.5mm 5mm 5.5mm;
       border: 1px solid var(--line);
       border-radius: 10px;
       overflow: hidden;
@@ -583,7 +583,14 @@ function estiloComum() {
       page-break-inside: avoid;
       flex-shrink: 0;
     }
-    .quebra { page-break-before: always; break-before: page; }
+    .pdf-completo .cover {
+      page-break-after: always;
+      break-after: page;
+    }
+    .quebra {
+      page-break-before: auto;
+      break-before: auto;
+    }
     @media print {
       html { height: 100%; }
       body {
@@ -608,10 +615,14 @@ function estiloComum() {
         width: 100%;
         box-sizing: border-box;
       }
-      .page-card.cover {
-        min-height: calc(297mm - 8mm);
-        height: calc(297mm - 8mm);
-        max-height: calc(297mm - 8mm);
+      .pdf-completo .page-card.cover {
+        min-height: 0;
+        height: auto;
+        max-height: none;
+        page-break-before: avoid;
+        break-before: avoid;
+        page-break-after: always;
+        break-after: page;
       }
       /** Evita cortar a tabela/gabarito perto da borda direita no PDF. */
       .page-main { flex: 1; min-height: 0; overflow: visible; }
@@ -633,15 +644,19 @@ function estiloComum() {
       .instr { margin-bottom: 4px; font-size: 9px; line-height: 1.25; }
       h2.gabarito { font-size: 11px; margin-bottom: 3px; }
       .gab-wrap.omr-gab-wrap { padding: 0 2.5mm; }
-      .gab-col { margin: 4.5mm 5.5mm 4.5mm 4mm; }
-      table.bubbles { font-size: 14px; }
-      table.bubbles td { padding: 5px 3px; }
+      .gab-col {
+        width: calc(100% - 13mm);
+        max-width: calc(100% - 13mm);
+        margin: 4mm 8mm 4mm 5mm;
+      }
+      table.bubbles { font-size: 13px; }
+      table.bubbles td { padding: 4px 2px; }
       td.qnum {
         width: 8%;
         min-width: 24px;
         max-width: 32px;
-        font-size: 13px;
-        padding: 5px 1px !important;
+        font-size: 12px;
+        padding: 4px 1px !important;
       }
       td.opt {
         width: 18.4%;
@@ -649,7 +664,7 @@ function estiloComum() {
         padding-left: 2px !important;
         padding-right: 2px !important;
       }
-      .bubble { width: 18px; height: 18px; border-width: 2px; }
+      .bubble { width: 16px; height: 16px; border-width: 2px; }
       .bubble-marcada { box-shadow: inset 0 0 0 2px #fff; }
       .lbl { font-size: 8px; }
       .legenda-prof { font-size: 9px; margin-top: 6px; }
@@ -869,11 +884,7 @@ function montarHtmlProvaCompleta(p, questoes, opts) {
   <style>${estiloComum()}</style>
 </head>
 <body>
-  <div class="sheet">
-    <p class="no-print" style="font-size:10px;color:#475569;margin:0 0 10px;">
-      Para PDF: <strong>Ctrl+P</strong> → <strong>Salvar como PDF</strong>.
-    </p>
-
+  <div class="sheet pdf-completo">
     <div class="page-card cover">
       <div class="page-main">
         ${montarBlocoCapa(dadosCapa, { numeroQuestoes: lista.length, gabarito, versaoProfessor })}

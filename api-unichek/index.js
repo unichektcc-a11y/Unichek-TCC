@@ -20,7 +20,6 @@ const {
 const dp = require('./dataProtection');
 const { registerAdminRoutes } = require('./adminRoutes');
 const { analisarGabaritoCapaDemo } = require('./omrDemo');
-const { aplicarFallbackIaNoPayloadOmr, extrairOpcoesIaDoRequest, omrAiHabilitado } = require('./omrAiService');
 const {
     montarHtmlCapaProva,
     montarHtmlProvaCompleta,
@@ -636,7 +635,7 @@ function normalizarGabaritoChar(v) {
  * Lê a foto da capa OMR, compara com o gabarito cadastrado e devolve o mesmo JSON da rota `/omr-teste`.
  * @returns {Promise<{ erro: { status: number, json: object } } | { ok: true, id_turma: number|null, body: object }>}
  */
-async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, idProva, optsIa = {}) {
+async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, idProva) {
     const cab = await pool.request().input('pid', sql.Int, idProfessor).input('idp', sql.Int, idProva).query(`
         SELECT p.id, p.id_turma FROM Provas p WHERE p.id = @idp AND p.id_professor = @pid
     `);
@@ -730,15 +729,7 @@ async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, id
                   ? `${avisoUso} Nota confiável só sobre ${totalConfiaveis}/${n} questão(ões) com leitura segura (${acertosConfiaveis} acerto(s) nesse subconjunto).`
                   : `${avisoUso} Todas as ${n} questões com leitura confiável: ${acertosConfiaveis} acerto(s). Nota (0–10) sobre leituras confiáveis: ${notaConfiavelZeroDez}.`,
     };
-    const bodyComIa = await aplicarFallbackIaNoPayloadOmr(body, imageBuffer, {
-        usar_ia: optsIa.usar_ia,
-        forcar: optsIa.forcar,
-        previewDataUrl: capa.omr_preview?.retificado?.imagem || capa.omr_preview?.entrada?.imagem || null,
-    });
-    if (!omrAiHabilitado()) {
-        bodyComIa.leitura_ia_disponivel = false;
-    }
-    return { ok: true, id_turma: idTurmaProva, body: bodyComIa };
+    return { ok: true, id_turma: idTurmaProva, body };
 }
 
 /** Mesmo dia civil (fuso do servidor Node / SQL GETDATE). */
@@ -2556,8 +2547,7 @@ app.post(
         }
         try {
             let pool = await sql.connect(dbConfig);
-            const optsIa = extrairOpcoesIaDoRequest(req);
-            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva, optsIa);
+            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva);
             if (out.erro) {
                 return res.status(out.erro.status).json(out.erro.json);
             }
@@ -2711,8 +2701,7 @@ app.post(
                 });
             }
 
-            const optsIa = extrairOpcoesIaDoRequest(req);
-            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva, optsIa);
+            const out = await processarOmrProvaProfessorCore(pool, imageBuffer, idP, idProva);
             if (out.erro) {
                 return res.status(out.erro.status).json(out.erro.json);
             }

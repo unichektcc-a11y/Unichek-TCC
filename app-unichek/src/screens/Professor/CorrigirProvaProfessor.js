@@ -622,7 +622,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   }, []);
 
   const postOmrTesteJson = useCallback(
-    async (base64SemPrefixo, mime, opts = {}) => {
+    async (base64SemPrefixo, mime) => {
       const idProva = numId(provaSel?.id);
       if (!pidOk || !Number.isFinite(idProva)) {
         throw new Error('Escolha uma prova na tela principal.');
@@ -631,11 +631,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
       const mimeFix = mime && String(mime).startsWith('image/') ? mime : 'image/jpeg';
       const payload = { imagem: `data:${mimeFix};base64,${base64SemPrefixo}` };
-      if (opts.usar_ia === false) payload.usar_ia = false;
-      else if (opts.usar_ia === true || opts.forcar_ia) {
-        payload.usar_ia = true;
-        if (opts.forcar_ia) payload.forcar_ia = true;
-      }
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -682,7 +677,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
       });
       const b64 = photo?.base64;
       if (!b64) return;
-      const data = await postOmrTesteJson(b64, photo?.mimeType || 'image/jpeg', { usar_ia: false });
+      const data = await postOmrTesteJson(b64, photo?.mimeType || 'image/jpeg');
       setLiveOmrResult(data);
       setLiveOmrPollErro(null);
     } catch (e) {
@@ -765,10 +760,10 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
     try {
       let data;
       if (fotoBase64) {
-        data = await postOmrTesteJson(fotoBase64, fotoMime, { usar_ia: true });
+        data = await postOmrTesteJson(fotoBase64, fotoMime);
       } else {
         const baseUrl = await getApiUrl();
-        const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste?usar_ia=true`;
+        const url = `${baseUrl}/professor/${pid}/provas/${idProva}/omr-teste`;
         const form = new FormData();
         const nomeArq = fotoUri.split('/').pop() || 'cartao.jpg';
         const ext = fotoMime === 'image/png' ? 'png' : 'jpg';
@@ -847,7 +842,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
         const mimeFix = fotoMime && String(fotoMime).startsWith('image/') ? fotoMime : 'image/jpeg';
         const bodyJson = {
           imagem: `data:${mimeFix};base64,${fotoBase64}`,
-          usar_ia: true,
           ...extrasPayload,
           ...(revisaoManualParaApi ? { revisao_manual: revisaoManualParaApi } : {}),
         };
@@ -879,7 +873,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           name: nomeArq.includes('.') ? nomeArq : `cartao.${ext}`,
           type: fotoMime || 'image/jpeg',
         });
-        form.append('usar_ia', 'true');
         const extrasForm = { ...extrasPayload };
         if (revisaoManualParaApi) {
           extrasForm.revisao_manual = revisaoManualParaApi;
@@ -960,7 +953,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
               <Text style={{ fontWeight: 'bold' }}>Como fotografar:</Text> use o botão Câmera: aparece um guia na tela —
               encaixe os <Text style={{ fontWeight: 'bold' }}>quatro quadrados pretos</Text> da capa nos cantos do retângulo
               amarelo (quadrados nos <Text style={{ fontWeight: 'bold' }}>cantos externos</Text> da moldura tracejada,
-              mesma largura útil da folha que nome/RA). Na câmera, só aparece a pré-visualização que o servidor
+              mesma largura útil da folha que nome/RA). Não corte nenhum dos quatro quadrados nem as colunas A–E.
+              Na câmera, só aparece a pré-visualização que o servidor
               monta a partir da foto. Folha reta, luz uniforme, bolhas bem preenchidas com caneta escura.
             </Text>
           </View>
@@ -1232,25 +1226,6 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
                     : ''}
                   . Você ainda pode substituir até o fim do dia — analise de novo e use «Atualizar correção».
                 </Text>
-              ) : null}
-
-              {ultimoResultado.leitura_ia_aplicada ? (
-                <View style={styles.iaBanner}>
-                  <MaterialCommunityIcons name="robot-outline" size={22} color="#1565C0" />
-                  <Text style={styles.iaBannerTxt}>
-                    {ultimoResultado.leitura_ia_modo === 'fallback'
-                      ? `Leitura assistida por IA (${ultimoResultado.leitura_ia_modelo || 'Gemini'}) em ${ultimoResultado.leitura_ia_questoes_ajustadas ?? 0} questão(ões) incertas do scanner.`
-                      : `Leitura por IA (${ultimoResultado.leitura_ia_modelo || 'Gemini'}) em todas as ${ultimoResultado.leitura_ia_questoes_ajustadas ?? ultimoResultado.total_questoes ?? 0} questões.`}{' '}
-                    Confira antes de salvar.
-                  </Text>
-                </View>
-              ) : ultimoResultado.leitura_ia_erro ? (
-                <View style={[styles.iaBanner, styles.iaBannerWarn]}>
-                  <MaterialCommunityIcons name="robot-off-outline" size={22} color="#E65100" />
-                  <Text style={styles.iaBannerTxt}>
-                    IA indisponível nesta análise: {ultimoResultado.leitura_ia_erro}
-                  </Text>
-                </View>
               ) : null}
 
               {analiseJaFeitaSemGravar && !bloqueadoSubstituicao ? (
@@ -1903,19 +1878,6 @@ const styles = StyleSheet.create({
     borderColor: '#3949AB',
   },
   btnAnalisarTxt: { color: '#1A237E', fontWeight: 'bold', fontSize: 16 },
-  iaBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#E3F2FD',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#90CAF9',
-    gap: 10,
-  },
-  iaBannerWarn: { backgroundColor: '#FFF3E0', borderColor: '#FFCC80' },
-  iaBannerTxt: { flex: 1, fontSize: 13, color: '#0D47A1', lineHeight: 20 },
   revisaoAbaWrap: {
     flexDirection: 'row',
     marginBottom: 14,
