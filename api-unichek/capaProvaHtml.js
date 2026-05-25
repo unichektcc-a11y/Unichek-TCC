@@ -5,6 +5,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const dtBr = require('./dateTimeBr');
 
 const NUM_QUESTOES_DEFAULT = 10;
 const OPCOES = ['A', 'B', 'C', 'D', 'E'];
@@ -914,11 +915,9 @@ function montarHtmlProvaCompleta(p, questoes, opts) {
 </html>`;
 }
 
+/** Data/hora da prova na capa e no PDF — fuso America/Sao_Paulo. */
 function formatarDataProvaCapa(dt) {
-    if (dt == null || dt === undefined) return '';
-    const d = dt instanceof Date ? dt : new Date(dt);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    return dtBr.formatarDataHoraBr(dt, { vazio: '' });
 }
 
 module.exports = {

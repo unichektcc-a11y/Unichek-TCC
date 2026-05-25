@@ -23,7 +23,7 @@ function normalizarPayloadUsuario(body = {}) {
     return {
         nome: String(body.nome || '').trim(),
         ra: String(body.ra || '').trim(),
-        email: body.email != null ? String(body.email).trim() : '',
+        email: body.email != null && String(body.email).trim() ? String(body.email).trim() : null,
         tipo,
         id_turma: tipo === 'aluno' ? body.id_turma ?? null : null,
         turmas_professor: tipo === 'professor' ? turmasProfessor.map((x) => parseInt(x, 10)).filter((n) => n > 0) : [],
@@ -79,7 +79,10 @@ async function criarUsuario(pool, deps, payload, opts = {}) {
     const { dp, SENHA_PADRAO, usuariosTemPrecisaAlterarSenha, enviarEmailAcessoUniCheckCriado } = deps;
     validarPayloadUsuario(payload);
 
-    const snHash = await dp.hashSenha(SENHA_PADRAO);
+    const snHash =
+        payload.senha && String(payload.senha).trim()
+            ? await dp.hashSenhaComRequisitos(payload.senha)
+            : await dp.hashSenha(SENHA_PADRAO);
     const grava = dp.prepararUsuarioParaBanco({
         nome: payload.nome,
         ra: payload.ra,
@@ -145,38 +148,27 @@ async function atualizarUsuario(pool, deps, userId, payload) {
     const { dp, usuariosTemPrecisaAlterarSenha } = deps;
     validarPayloadUsuario(payload);
 
-    const senhaNovaHash =
-        payload.senha && payload.senha.length ? await dp.hashSenha(payload.senha) : null;
+    /** Só altera senha se o admin digitou uma nova (evita ISNULL/'' corromper o hash). */
+    const senhaInformada = payload.senha && String(payload.senha).trim().length > 0;
+    const senhaNovaHash = senhaInformada ? await dp.hashSenhaComRequisitos(payload.senha) : null;
+
     const grava = dp.prepararUsuarioParaBanco({
         nome: payload.nome,
         ra: payload.ra,
         email: payload.email,
         tipo: payload.tipo,
         id_turma: payload.id_turma,
-        ...(senhaNovaHash ? { senhaHash: senhaNovaHash } : {}),
     });
 
     const transaction = new sql.Transaction(pool);
     await transaction.begin();
     try {
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-        const sqlUpdate = temPrecisa
-            ? `
-                UPDATE Usuarios 
-                SET nome=@nome, ra=@ra, email=@email, tipo=@tipo, id_turma=@id_turma,
-                    senha = ISNULL(@senha, senha),
-                    precisa_alterar_senha = CASE 
-                        WHEN @senha IS NOT NULL THEN 0 
-                        ELSE precisa_alterar_senha 
-                    END
-                WHERE id=@id
-            `
-            : `
-                UPDATE Usuarios 
-                SET nome=@nome, ra=@ra, email=@email, tipo=@tipo, id_turma=@id_turma,
-                    senha = ISNULL(@senha, senha)
-                WHERE id=@id
-            `;
+        const sqlDados = `
+            UPDATE Usuarios 
+            SET nome=@nome, ra=@ra, email=@email, tipo=@tipo, id_turma=@id_turma
+            WHERE id=@id
+        `;
 
         await new sql.Request(transaction)
             .input('id', sql.Int, userId)
@@ -185,8 +177,17 @@ async function atualizarUsuario(pool, deps, userId, payload) {
             .input('email', sql.NVarChar, grava.email)
             .input('tipo', sql.VarChar, grava.tipo)
             .input('id_turma', sql.Int, grava.id_turma)
-            .input('senha', sql.VarChar, senhaNovaHash)
-            .query(sqlUpdate);
+            .query(sqlDados);
+
+        if (senhaNovaHash) {
+            const sqlSenha = temPrecisa
+                ? `UPDATE Usuarios SET senha=@senha, precisa_alterar_senha=0 WHERE id=@id`
+                : `UPDATE Usuarios SET senha=@senha WHERE id=@id`;
+            await new sql.Request(transaction)
+                .input('id', sql.Int, userId)
+                .input('senha', sql.VarChar, senhaNovaHash)
+                .query(sqlSenha);
+        }
 
         if (payload.tipo === 'professor') {
             await new sql.Request(transaction)

@@ -1,5 +1,7 @@
 const sql = require('mssql');
 const dbConfig = require('./dbConfig');
+const dp = require('./dataProtection');
+const dtBr = require('./dateTimeBr');
 
 let tabelaAuditoriaOk = null;
 
@@ -124,7 +126,7 @@ async function listarAuditoria(poolOuNull, { categoria = null, limite = 80, offs
     `);
     const total = Number(rc2.recordset[0]?.n) || 0;
 
-    const lista = (r.recordset || []).map((row) => {
+    const lista = dp.mapListaPii(r.recordset || []).map((row) => {
         let detalhes = null;
         if (row.detalhes_json) {
             try {
@@ -133,7 +135,11 @@ async function listarAuditoria(poolOuNull, { categoria = null, limite = 80, offs
                 detalhes = null;
             }
         }
-        return { ...row, detalhes };
+        return {
+            ...row,
+            dt_evento: dtBr.formatarDataHoraBr(row.dt_evento, { vazio: row.dt_evento }),
+            detalhes,
+        };
     });
 
     return { disponivel: true, lista, total };
@@ -166,10 +172,15 @@ async function resumoAuditoria(poolOuNull) {
         ORDER BY n DESC
     `);
 
+    const ultimos = dp.mapListaPii(ult.recordset || []).map((row) => ({
+        ...row,
+        dt_evento: dtBr.formatarDataHoraBr(row.dt_evento, { vazio: row.dt_evento }),
+    }));
+
     return {
         disponivel: true,
         eventos_hoje,
-        ultimos_eventos: ult.recordset || [],
+        ultimos_eventos: ultimos,
         por_categoria_7d: porCat.recordset || [],
     };
 }

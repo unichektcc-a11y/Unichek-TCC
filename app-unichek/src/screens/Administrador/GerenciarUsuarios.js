@@ -277,13 +277,18 @@ export default function GerenciarUsuarios({ onBack, dadosPrePreenchidos }) {
             </Text>
           )}
           {editandoId && (
-            <TextInput
-              style={styles.input}
-              placeholder="Nova Senha (deixe vazio para manter)"
-              secureTextEntry
-              value={senha}
-              onChangeText={setSenha}
-            />
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Nova senha (vazio = não altera)"
+                secureTextEntry
+                value={senha}
+                onChangeText={setSenha}
+              />
+              <Text style={styles.avisoSenhaPadrao}>
+                Se informar nova senha: mínimo 8 caracteres, com letras e números.
+              </Text>
+            </>
           )}
 
           <Text style={styles.stepTitle}>2. Perfil e vínculos</Text>

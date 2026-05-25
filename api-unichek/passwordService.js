@@ -4,6 +4,28 @@
 const bcrypt = require('bcryptjs');
 
 const ROUNDS = 12;
+const MIN_LEN = 8;
+
+/** Mensagem única para o app quando a senha não atende aos requisitos. */
+const MENSAGEM_REQUISITOS =
+    'A senha deve ter no mínimo 8 caracteres, com letras e números.';
+
+/**
+ * Valida requisitos mínimos de senha (cadastro admin, troca obrigatória, recuperação).
+ * @returns {{ ok: boolean, erros: string[], mensagem: string }}
+ */
+function validarSenhaRequisitos(senhaPura) {
+    const s = String(senhaPura || '');
+    const erros = [];
+    if (s.length < MIN_LEN) erros.push(`mínimo ${MIN_LEN} caracteres`);
+    if (!/[a-zA-Z]/.test(s)) erros.push('pelo menos uma letra');
+    if (!/[0-9]/.test(s)) erros.push('pelo menos um número');
+    return {
+        ok: erros.length === 0,
+        erros,
+        mensagem: erros.length ? MENSAGEM_REQUISITOS : '',
+    };
+}
 
 function senhaEstaComHash(valor) {
     const s = String(valor || '');
@@ -12,6 +34,18 @@ function senhaEstaComHash(valor) {
 
 async function hashSenha(senhaPura) {
     return bcrypt.hash(String(senhaPura), ROUNDS);
+}
+
+/** Hash após validar requisitos (senha escolhida pelo usuário/admin). */
+async function hashSenhaComRequisitos(senhaPura) {
+    const v = validarSenhaRequisitos(senhaPura);
+    if (!v.ok) {
+        const e = new Error(v.mensagem);
+        e.codigo = 'senha_fraca';
+        e.statusHttp = 400;
+        throw e;
+    }
+    return hashSenha(senhaPura);
 }
 
 /**
@@ -35,8 +69,12 @@ async function hashSeNecessario(senhaDigitada, senhaArmazenada) {
 }
 
 module.exports = {
+    MIN_LEN,
+    MENSAGEM_REQUISITOS,
+    validarSenhaRequisitos,
     senhaEstaComHash,
     hashSenha,
+    hashSenhaComRequisitos,
     verificarSenha,
     hashSeNecessario,
 };

@@ -1,0 +1,202 @@
+1) O que significa o princípio FIFO utilizado em filas?
+
+A) First Input, First Output – primeiro dado inserido, primeiro dado removido aleatoriamente.
+
+B) Fast Input, Fast Output – entrada e saída rápidas de dados.
+
+C) First In, First Out – primeiro a entrar, primeiro a sair.
+
+D) Final In, Final Out – último a entrar, último a sair.
+
+E) First Insert, Final Output – primeiro inserido, último removido.
+
+2) Em uma estrutura de fila, em qual posição ocorre a inserção e em qual ocorre a remoção dos elementos?
+
+A) Inserção e remoção ocorrem sempre no início.
+
+B) Inserção e remoção ocorrem sempre no final.
+
+C) Inserção no início e remoção no final.
+
+D) Inserção no final e remoção no início.
+
+E) Inserção e remoção ocorrem em posições aleatórias.
+
+3) Qual das alternativas apresenta exemplos corretos de aplicações práticas da estrutura de fila?
+
+A) Pilha de pratos e função recursiva.
+
+B) Navegação entre páginas e desfazer ações.
+
+C) Árvore binária e tabela hash.
+
+D) Lista encadeada e vetor estático.
+
+E) Fila de impressão e atendimento por senhas.
+
+4) Sobre a implementação de filas utilizando vetores e ponteiros, assinale a alternativa correta:
+
+A) Filas com vetores possuem tamanho ilimitado, enquanto filas com ponteiros possuem tamanho fixo.
+
+B) Filas com ponteiros não permitem inserção e remoção de elementos.
+
+C) Filas com vetores utilizam alocação dinâmica obrigatoriamente.
+
+D) Filas com vetores possuem tamanho fixo, enquanto filas com ponteiros podem crescer dinamicamente.
+
+E) Não existe diferença entre as duas implementações.
+
+5) Ao implementar uma função em C para enfileirar um elemento inteiro utilizando vetor, qual operação é realizada?
+
+A) O elemento é removido do início da fila.
+
+B) O elemento é inserido no início da fila.
+
+C) O elemento substitui todos os valores existentes.
+
+D) O elemento é inserido aleatoriamente.
+
+E) O elemento é inserido no final da fila.
+
+6) Uma fila implementada com vetor possui capacidade máxima para armazenar 10 números inteiros. O que ocorre ao tentar inserir um décimo primeiro elemento?
+
+A) O primeiro elemento é removido automaticamente.
+
+B) O vetor aumenta automaticamente seu tamanho.
+
+C) O elemento é inserido no início da fila.
+
+D) A fila fica cheia e a inserção deve ser rejeitada.
+
+E) O elemento substitui o último valor armazenado.
+
+7) Em linguagem C, qual comando é utilizado para declarar um vetor de 20 posições do tipo inteiro?
+
+A) int vetor;
+
+B) vetor int[20];
+
+C) int[20] vetor;
+
+D) int vetor(20);
+
+E) int vetor[20];
+
+8) Qual índice representa a primeira posição de um vetor em linguagem C?
+
+A) 1
+
+B) -1
+
+C) 10
+
+D) 0
+
+E) Depende do compilador.
+
+9) Considere o vetor:
+int v[5] = {10,20,30,40,50};
+
+Qual valor será exibido por:
+
+printf("%d", v[2]);
+
+A) 10
+
+B) 20
+
+C) 30
+
+D) 40
+
+E) 50
+
+10) Em estruturas de dados, qual é a principal característica de uma matriz?
+
+A) Armazenar apenas caracteres.
+
+B) Possuir apenas uma dimensão.
+
+C) Ser composta exclusivamente por ponteiros.
+
+D) Permitir apenas valores booleanos.
+
+E) Organizar dados em linhas e colunas.
+
+11) Como é declarada corretamente uma matriz de inteiros com 3 linhas e 4 colunas em C?
+
+A) int matriz(3)(4);
+
+B) matriz int[3][4];
+
+C) int[3][4] matriz;
+
+D) int matriz[3][4];
+
+E) matriz[3,4] int;
+
+12) Qual alternativa representa corretamente o acesso ao elemento da segunda linha e terceira coluna de uma matriz em C?
+
+A) matriz(2,3)
+
+B) matriz[2,3]
+
+C) matriz{2}{3}
+
+D) matriz<2><3>
+
+E) matriz[1][2]
+
+13) Em um vetor de tamanho 10, qual é o índice da última posição válida?
+
+A) 10
+
+B) 11
+
+C) 1
+
+D) 9
+
+E) 0
+
+14) Qual estrutura de repetição é mais utilizada para percorrer todos os elementos de um vetor?
+
+A) switch
+
+B) if
+
+C) typedef
+
+D) malloc
+
+E) for
+
+15) Qual das alternativas descreve corretamente uma vantagem do uso de matrizes?
+
+A) Eliminam totalmente o uso de memória RAM.
+
+B) Permitem apenas armazenamento textual.
+
+C) Funcionam apenas em sistemas operacionais Linux.
+
+D) Não podem armazenar números inteiros.
+
+E) Facilitam a organização e manipulação de dados tabulares.
+
+Gabarito
+
+1 – C
+2 – D
+3 – E
+4 – D
+5 – E
+6 – D
+7 – E
+8 – D
+9 – C
+10 – E
+11 – D
+12 – E
+13 – D
+14 – E
+15 – E

@@ -79,12 +79,22 @@ function descriptografarCampo(armazenado) {
     return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
 
-/** Tenta descriptografar; em falha devolve o valor original (auditoria legada). */
-function descriptografarCampoSeguro(armazenado) {
+/**
+ * Descriptografa para exibição (API/PDF). Nunca devolve ciphertext enc:v1: ao cliente.
+ * @param {string|null|undefined} armazenado
+ * @param {string|null|undefined} [fallback]
+ */
+function descriptografarCampoSeguro(armazenado, fallback = null) {
+    if (armazenado === null || armazenado === undefined) return armazenado;
+    const s = String(armazenado);
+    if (!estaCriptografado(s)) return s;
+    if (!chaveDisponivel()) {
+        return fallback != null && String(fallback).trim() ? String(fallback) : null;
+    }
     try {
         return descriptografarCampo(armazenado);
     } catch {
-        return armazenado;
+        return fallback != null && String(fallback).trim() ? String(fallback) : null;
     }
 }
 

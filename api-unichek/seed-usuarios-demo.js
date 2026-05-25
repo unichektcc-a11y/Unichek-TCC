@@ -1,6 +1,6 @@
 /**
- * Aplica seed-usuarios-demo.sql: apaga usuários, matérias, turmas (e dependências), recria 21 contas
- * (6 staff + 15 alunos, 5 por turma), 3 turmas, 5 matérias por turma e vínculos professor–turma–matéria.
+ * Aplica seed-usuarios-demo.sql: apaga usuários, matérias, turmas (e dependências), recria 9 contas
+ * (6 staff + 3 alunos Allan/Renan/Gustavo), 3 turmas, 5 matérias por turma e vínculos.
  * Uso na pasta api-unichek: node seed-usuarios-demo.js
  *   ou: npm run seed:usuarios-demo
  */
@@ -20,7 +20,7 @@ async function main() {
         console.log(
             '[UniChek] Seed concluído. Usuários:',
             r.recordset[0].n,
-            '| 3 turmas, 5 alunos/turma, 5 matérias/turma. Lista: credenciais-demo-usuarios.txt',
+            '| 3 turmas, 3 alunos, 5 matérias/turma. Lista: credenciais-demo-usuarios.txt',
         );
         console.log('[UniChek] Login: RA + senha 1234. Lista em api-unichek/credenciais-demo-usuarios.txt');
     } finally {

@@ -184,6 +184,12 @@ function registerAdminRoutes(app, deps) {
         try {
             const payload = adminService.normalizarPayloadUsuario(req.body);
             const pool = await poolConnect();
+            const antes = await pool
+                .request()
+                .input('id', sql.Int, userId)
+                .query('SELECT ra, tipo, id_turma FROM Usuarios WHERE id = @id');
+            const rowAntes = antes.recordset[0] || {};
+
             const { payload: p, senhaAlterada } = await adminService.atualizarUsuario(pool, deps, userId, payload);
 
             void registrarAuditoria(pool, {
@@ -192,7 +198,14 @@ function registerAdminRoutes(app, deps) {
                 descricao: `Usuário atualizado: ${p.nome} (RA ${p.ra}, perfil ${p.tipo})`,
                 entidade_tipo: 'usuario',
                 entidade_id: userId,
-                detalhes: { email: p.email, id_turma: p.id_turma, senha_alterada: senhaAlterada },
+                detalhes: {
+                    email: p.email,
+                    id_turma: p.id_turma,
+                    turmas_professor: p.turmas_professor,
+                    senha_alterada: senhaAlterada,
+                    ra_anterior: rowAntes.ra,
+                    tipo_anterior: rowAntes.tipo,
+                },
                 ...contextoExecutor(req),
             });
 
@@ -249,6 +262,40 @@ function registerAdminRoutes(app, deps) {
             });
         } catch (err) {
             respostaErro(res, err, 'Erro ao buscar pendências.');
+        }
+    });
+
+    app.post('/admin/solicitacoes-acesso/:id/rejeitar', async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) {
+            return res.status(400).json({ success: false, message: 'ID inválido.' });
+        }
+        try {
+            const pool = await poolConnect();
+            const row = await pool.request().input('id', sql.Int, id).query(`
+                SELECT id, nome, ra, email, tipo FROM SolicitacoesAcesso
+                WHERE id = @id AND LOWER(status) = 'pendente'
+            `);
+            if (!row.recordset.length) {
+                return res.status(404).json({ success: false, message: 'Solicitação não encontrada ou já tratada.' });
+            }
+            const sol = dp.descriptografarSolicitacaoAcesso(row.recordset[0]);
+            await pool
+                .request()
+                .input('id', sql.Int, id)
+                .query("UPDATE SolicitacoesAcesso SET status = 'rejeitado' WHERE id = @id");
+            void registrarAuditoria(pool, {
+                categoria: 'solicitacao',
+                acao: 'acesso_rejeitado',
+                descricao: `Acesso negado: ${sol.nome} (RA ${sol.ra})`,
+                entidade_tipo: 'solicitacao_acesso',
+                entidade_id: id,
+                detalhes: { email: sol.email, tipo: sol.tipo },
+                ...contextoExecutor(req),
+            });
+            respostaOk(res, { message: 'Solicitação de acesso rejeitada.' });
+        } catch (err) {
+            respostaErro(res, err);
         }
     });
 

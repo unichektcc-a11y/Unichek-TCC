@@ -1095,7 +1095,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                   color={montagemModo === 'sorteio' ? blueTheme.primary : '#9E9E9E'}
                 />
                 <Text style={[styles.modoChipTit, montagemModo === 'sorteio' && styles.modoChipTitSel]}>Do banco</Text>
-                <Text style={styles.modoChipSub}>Sorteia questões já cadastradas na matéria.</Text>
+                <Text style={styles.modoChipSub}>Sorteia questões distintas do banco (sem repetir a mesma).</Text>
               </TouchableOpacity>
             </View>
 

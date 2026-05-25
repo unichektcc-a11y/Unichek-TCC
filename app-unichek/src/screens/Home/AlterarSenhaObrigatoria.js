@@ -30,8 +30,11 @@ export default function AlterarSenhaObrigatoria({
 
   const enviar = async () => {
     const n = nova.trim();
-    if (n.length < 4) {
-      return Alert.alert('Atenção', 'A nova senha deve ter pelo menos 4 caracteres.');
+    if (n.length < 8 || !/[a-zA-Z]/.test(n) || !/[0-9]/.test(n)) {
+      return Alert.alert(
+        'Atenção',
+        'A senha deve ter no mínimo 8 caracteres, com letras e números.',
+      );
     }
     if (n !== confirma.trim()) {
       return Alert.alert('Atenção', 'Os dois campos precisam ser iguais. Confira a repetição da senha.');

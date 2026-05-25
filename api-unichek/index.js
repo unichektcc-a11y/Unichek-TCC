@@ -18,6 +18,7 @@ const {
     contextoExecutor,
 } = require('./auditService');
 const dp = require('./dataProtection');
+const dtBr = require('./dateTimeBr');
 const { registerAdminRoutes } = require('./adminRoutes');
 const { analisarGabaritoCapaDemo } = require('./omrDemo');
 const {
@@ -33,6 +34,12 @@ const TAMANHO_MAX_IMAGEM_BASE64 = 1_400_000;
 
 /** Senha inicial após cadastro pelo admin ou após reset administrativo. */
 const SENHA_PADRAO = '1234';
+
+/**
+ * API UniCheck — rotas Express, OMR, turmas, provas, login.
+ * PII: gravar com dataProtection.prepararUsuarioParaBanco; responder com usuarioSemSenha / mapListaPii.
+ * Datas exibidas: dateTimeBr (America/Sao_Paulo). Auditoria: registrarAuditoria + rotas /admin.
+ */
 
 function emailsIguais(a, b) {
     return dp.emailsIguais(a, b);
@@ -734,27 +741,12 @@ async function processarOmrProvaProfessorCore(pool, imageBuffer, idProfessor, id
     return { ok: true, id_turma: idTurmaProva, body };
 }
 
-/** Mesmo dia civil (fuso do servidor Node / SQL GETDATE). */
+/** Mesmo dia civil no fuso de Brasília (correção OMR substituível só no dia da publicação). */
 function dataCorrecaoPermiteSubstituicaoHoje(dataCorrecao) {
-    if (!dataCorrecao) return false;
-    const dt = dataCorrecao instanceof Date ? dataCorrecao : new Date(dataCorrecao);
-    if (Number.isNaN(dt.getTime())) return false;
-    const hoje = new Date();
-    return (
-        dt.getFullYear() === hoje.getFullYear() &&
-        dt.getMonth() === hoje.getMonth() &&
-        dt.getDate() === hoje.getDate()
-    );
+    return dtBr.mesmoDiaBr(dataCorrecao);
 }
 
-function formatarDataBrCurta(d) {
-    const dt = d instanceof Date ? d : new Date(d);
-    if (Number.isNaN(dt.getTime())) return '—';
-    const dd = String(dt.getDate()).padStart(2, '0');
-    const mm = String(dt.getMonth() + 1).padStart(2, '0');
-    const yyyy = dt.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-}
+const formatarDataBrCurta = dtBr.formatarDataBrCurta;
 
 class CorrecaoSubstituicaoBloqueadaError extends Error {
     constructor(dataCorrecao) {
@@ -1276,6 +1268,15 @@ app.put('/admin/turmas/:id/membros-alunos', async (req, res) => {
             await transaction.rollback().catch(() => {});
             throw e;
         }
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'membros_alunos',
+            descricao: `Elenco de alunos do curso ${turmaBase.nome_turma} (${turmaBase.periodo}): ${ids.length} vinculado(s)`,
+            entidade_tipo: 'turma',
+            entidade_id: tid,
+            detalhes: { ids_alunos: ids, turma_destino_id: turmaDestino },
+            ...contextoExecutor(req),
+        });
         res.json({ success: true, message: 'Alunos do curso inteiro atualizados.', total_vinculados: ids.length });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -1388,6 +1389,15 @@ app.put('/admin/turmas/:id/membros-professores', async (req, res) => {
             await transaction.rollback().catch(() => {});
             throw e;
         }
+        void registrarAuditoria(pool, {
+            categoria: 'turma',
+            acao: 'membros_professores',
+            descricao: `Elenco de professores do curso ${turmaBase.nome_turma} (${turmaBase.periodo}): ${ids.length} vinculado(s)`,
+            entidade_tipo: 'turma',
+            entidade_id: tid,
+            detalhes: { ids_professores: ids, turmas_ids: turmasIds },
+            ...contextoExecutor(req),
+        });
         res.json({ success: true, message: 'Professores do curso inteiro atualizados.', total_vinculados: ids.length });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -1576,13 +1586,27 @@ app.post('/login', async (req, res) => {
     }
 });
 
+/** Requisitos de senha para exibir no app (troca obrigatória, cadastro). */
+app.get('/auth/requisitos-senha', (_req, res) => {
+    res.json({
+        success: true,
+        minimo_caracteres: 8,
+        requer_letra: true,
+        requer_numero: true,
+        mensagem: dp.MENSAGEM_REQUISITOS,
+    });
+});
+
 app.post('/auth/definir-nova-senha-obrigatoria', async (req, res) => {
     const { ra, tipo, senha_atual, nova_senha } = req.body;
     const nova = String(nova_senha || '').trim();
-    if (!ra || !tipo || !senha_atual || nova.length < 4) {
+    const valSenha = dp.validarSenhaRequisitos(nova);
+    if (!ra || !tipo || !senha_atual || !valSenha.ok) {
         return res.status(400).json({
             success: false,
-            message: 'Preencha RA, tipo, senha atual e uma nova senha com pelo menos 4 caracteres.',
+            message:
+                valSenha.mensagem ||
+                'Preencha RA, tipo, senha atual e uma nova senha que atenda aos requisitos.',
         });
     }
     try {
@@ -1591,7 +1615,7 @@ app.post('/auth/definir-nova-senha-obrigatoria', async (req, res) => {
         if (!rowAuth) {
             return res.json({ success: false, message: 'Senha atual incorreta.' });
         }
-        const snHash = await dp.hashSenha(nova);
+        const snHash = await dp.hashSenhaComRequisitos(nova);
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
         const sqlUpd = temPrecisa
             ? 'UPDATE Usuarios SET senha = @sn, precisa_alterar_senha = 0 WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)'
@@ -3845,106 +3869,38 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
             });
         }
 
-        /** Dedup: mesmo texto (enunciado, A–E, gabarito) e prévia da imagem; uma linha aleatória por grupo. */
-        const partImag = temImgBanco ? ', BINARY_CHECKSUM(SUBSTRING(ISNULL(imagem, N\'\'), 1, 4000))' : '';
-
-        const cntDistReq = await pool.request().input('m', sql.Int, idMatNum).query(`
-            ;WITH Dedup AS (
-                SELECT ROW_NUMBER() OVER (
-                    PARTITION BY enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta${partImag}
-                    ORDER BY (SELECT NULL)
-                ) AS rn
-                FROM Questoes_Banco
-                WHERE id_materia = @m
-            )
-            SELECT COUNT(*) AS n FROM Dedup WHERE rn = 1
-        `);
-        const totalDistintas = cntDistReq.recordset[0]?.n ?? 0;
-        if (totalDistintas < qtd) {
-            return res.status(400).json({
-                success: false,
-                message: `Há ${totalDistintas} questão(ões) distinta(s) nesta matéria (duplicadas no banco não entram na prova). Reduza para no máximo ${totalDistintas} ou cadastre variações no Banco de Questões.`,
-            });
-        }
-
+        /** Uma linha por id do banco — sem repetir a mesma questão na prova. */
         const sorteadasSql = temImgBanco
             ? `
-            ;WITH Dedup AS (
-                SELECT
-                    QB.enunciado,
-                    QB.opcao_a,
-                    QB.opcao_b,
-                    QB.opcao_c,
-                    QB.opcao_d,
-                    QB.opcao_e,
-                    QB.alternativa_correta,
-                    QB.imagem,
-                    QB.imagem_altura,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY
-                            QB.enunciado,
-                            QB.opcao_a,
-                            QB.opcao_b,
-                            QB.opcao_c,
-                            QB.opcao_d,
-                            QB.opcao_e,
-                            QB.alternativa_correta,
-                            BINARY_CHECKSUM(SUBSTRING(ISNULL(QB.imagem, N''), 1, 4000))
-                        ORDER BY NEWID()
-                    ) AS rn
-                FROM Questoes_Banco QB
-                WHERE QB.id_materia = @m
-            )
             SELECT TOP (@q)
-                UB.enunciado,
-                UB.opcao_a,
-                UB.opcao_b,
-                UB.opcao_c,
-                UB.opcao_d,
-                UB.opcao_e,
-                UB.alternativa_correta,
-                UB.imagem,
-                UB.imagem_altura
-            FROM Dedup UB
-            WHERE UB.rn = 1
+                QB.id,
+                QB.enunciado,
+                QB.opcao_a,
+                QB.opcao_b,
+                QB.opcao_c,
+                QB.opcao_d,
+                QB.opcao_e,
+                QB.alternativa_correta,
+                QB.imagem,
+                QB.imagem_altura
+            FROM Questoes_Banco QB
+            WHERE QB.id_materia = @m
             ORDER BY NEWID()
             `
             : `
-            ;WITH Dedup AS (
-                SELECT
-                    QB.enunciado,
-                    QB.opcao_a,
-                    QB.opcao_b,
-                    QB.opcao_c,
-                    QB.opcao_d,
-                    QB.opcao_e,
-                    QB.alternativa_correta,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY
-                            QB.enunciado,
-                            QB.opcao_a,
-                            QB.opcao_b,
-                            QB.opcao_c,
-                            QB.opcao_d,
-                            QB.opcao_e,
-                            QB.alternativa_correta
-                        ORDER BY NEWID()
-                    ) AS rn
-                FROM Questoes_Banco QB
-                WHERE QB.id_materia = @m
-            )
             SELECT TOP (@q)
-                UB.enunciado,
-                UB.opcao_a,
-                UB.opcao_b,
-                UB.opcao_c,
-                UB.opcao_d,
-                UB.opcao_e,
-                UB.alternativa_correta,
+                QB.id,
+                QB.enunciado,
+                QB.opcao_a,
+                QB.opcao_b,
+                QB.opcao_c,
+                QB.opcao_d,
+                QB.opcao_e,
+                QB.alternativa_correta,
                 CAST(NULL AS NVARCHAR(MAX)) AS imagem,
                 CAST(NULL AS NVARCHAR(20)) AS imagem_altura
-            FROM Dedup UB
-            WHERE UB.rn = 1
+            FROM Questoes_Banco QB
+            WHERE QB.id_materia = @m
             ORDER BY NEWID()
             `;
 
@@ -3952,6 +3908,17 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
         const linhas = sorteadas.recordset;
         if (linhas.length < qtd) {
             return res.status(500).json({ success: false, message: 'Falha ao sortear questões. Tente novamente.' });
+        }
+        const idsSorteados = new Set();
+        for (const row of linhas) {
+            const idQ = Number(row.id);
+            if (!Number.isFinite(idQ) || idsSorteados.has(idQ)) {
+                return res.status(500).json({
+                    success: false,
+                    message: 'O sorteio retornou questões repetidas. Tente novamente.',
+                });
+            }
+            idsSorteados.add(idQ);
         }
 
         let transaction = new sql.Transaction(pool);
@@ -4228,9 +4195,23 @@ app.delete('/professor/agenda/eventos/:id', async (req, res) => {
 // ==========================================
 
 app.post('/solicitar-acesso', async (req, res) => {
-    const { nome, ra, email, tipo } = req.body;
+    const nomeTrim = String(req.body.nome || '').trim();
+    const raTrim = String(req.body.ra || '').trim();
+    const emailTrim = String(req.body.email || '').trim();
+    const tipo = String(req.body.tipo || '').trim().toLowerCase();
+    if (!nomeTrim || !raTrim || !emailTrim) {
+        return res.status(400).json({ success: false, message: 'Nome, RA e e-mail são obrigatórios.' });
+    }
+    if (!['aluno', 'professor'].includes(tipo)) {
+        return res.status(400).json({ success: false, message: 'Perfil inválido. Use aluno ou professor.' });
+    }
     try {
-        const sol = dp.prepararSolicitacaoAcessoParaBanco({ nome, ra, email, tipo });
+        const sol = dp.prepararSolicitacaoAcessoParaBanco({
+            nome: nomeTrim,
+            ra: raTrim,
+            email: emailTrim,
+            tipo,
+        });
         let pool = await sql.connect(dbConfig); // Conecta primeiro!
         await pool.request()
             .input('nome', sql.NVarChar, sol.nome)
@@ -4244,10 +4225,10 @@ app.post('/solicitar-acesso', async (req, res) => {
         void registrarAuditoria(pool, {
             categoria: 'solicitacao',
             acao: 'acesso_solicitado',
-            descricao: `Solicitação de acesso: ${nome} (RA ${ra}, perfil ${tipo})`,
+            descricao: `Solicitação de acesso: ${nomeTrim} (RA ${raTrim}, perfil ${tipo})`,
             entidade_tipo: 'solicitacao_acesso',
-            detalhes: { email, tipo },
-            nome_executor: nome,
+            detalhes: { email: emailTrim, tipo },
+            nome_executor: nomeTrim,
             tipo_executor: tipo || 'visitante',
         });
         res.status(201).json({ success: true });

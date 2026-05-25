@@ -11,8 +11,11 @@ export default function SolicitarAcesso({ onBack }) {
   const [loading, setLoading] = useState(false);
 
   const handleSolicitar = async () => {
-    if (!nome || !email || !ra) {
-      return Alert.alert("Atenção", "Por favor, preencha todos os campos.");
+    const nomeT = nome.trim();
+    const emailT = email.trim();
+    const raT = ra.trim();
+    if (!nomeT || !emailT || !raT) {
+      return Alert.alert("Atenção", "Por favor, preencha nome, e-mail e RA.");
     }
 
     setLoading(true);
@@ -21,7 +24,7 @@ export default function SolicitarAcesso({ onBack }) {
       const response = await fetch(`${baseUrl}/solicitar-acesso`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nome, ra, email, tipo }),
+        body: JSON.stringify({ nome: nomeT, ra: raT, email: emailT, tipo }),
       });
 
       const data = await response.json();
