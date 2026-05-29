@@ -97,19 +97,18 @@ UniCheck/
 │   │   └── utils/        # fetchJson, imagem de questão
 │   └── package.json
 ├── api-unichek/          # Backend
-│   ├── index.js          # ~4500 linhas — rotas principais
-│   ├── adminRoutes.js    # Rotas /admin/*
-│   ├── adminService.js   # Regras admin (usuários, matérias)
-│   ├── omrDemo.js        # Pipeline OMR
-│   ├── capaProvaHtml.js  # HTML → PDF no app
-│   ├── cryptoService.js  # AES-256-GCM
-│   ├── dataProtection.js # Orquestra PII + bcrypt
-│   ├── passwordService.js
-│   ├── dateTimeBr.js
-│   ├── auditService.js
-│   ├── emailService.js
-│   ├── dbConfig.js       # Conexão SQL (gitignore)
-│   └── migracao_*.sql    # Evolução do schema
+│   ├── index.js          # Entry → src/index.js
+│   ├── sql/
+│   │   ├── migrations/   # Evolução do schema
+│   │   └── schema/       # setup_banco.sql
+│   ├── scripts/
+│   │   ├── migrations/   # npm run migrate-*
+│   │   └── seeds/        # Dados demo / turma piloto
+│   └── src/
+│       ├── index.js      # Rotas professor, aluno, login
+│       ├── routes/adminRoutes.js
+│       ├── services/     # admin, audit, email, crypto, PII
+│       └── lib/          # omrDemo, capaProvaHtml, dateTimeBr
 ├── setup_banco.sql       # Schema inicial exportado
 ├── COMO-FUNCIONA.md      # Este documento
 └── documentação/         # Scripts auxiliares (PDF, etc.)
@@ -134,7 +133,7 @@ UniCheck/
 
 | Tabela | Descrição |
 |--------|-----------|
-| `Provas` | Cabeçalho: título, professor, matéria, turma, `dt_criacao` |
+| `Provas` | Cabeçalho: título, professor, matéria, turma, `dt_criacao`, **`data_prova`** (DATE) |
 | `Questoes_Prova` | Enunciado, opções A–E, gabarito, `imagem` opcional |
 | `Correcoes_Prova_Omr` | Nota, foto da folha, `detalhes_json` (questão a questão) |
 | `Questoes_Banco` | Repositório reutilizável de questões por matéria |
@@ -368,6 +367,8 @@ function formatarDataHoraBr(val) {
 
 **Usos:** capa da prova, auditoria, prazo de substituição de correção OMR (`mesmoDiaBr`).
 
+**Coluna SQL DATE (`data_prova`):** o driver devolve meia-noite UTC; usar `formatarDataSqlSomenteData` / `extrairIsoDataSql` para **não exibir 1 dia a menos** no PDF.
+
 ---
 
 ## 10. Painel administrador e auditoria
@@ -437,7 +438,16 @@ Aluno tem **um** `id_turma` em `Usuarios`. O elenco do curso inteiro atualiza al
 
 ## 12. Provas, capa OMR e PDF
 
-### 12.1 Ciclo de vida da prova
+### 12.4 Data da prova (maio/2026)
+
+- Campo **`data_prova`** na criação da prova (API: `AAAA-MM-DD`)
+- App: máscara **DD-MM-AAAA** com hífens automáticos + seletor de calendário (`DateTimePicker`)
+- Migração: `npm run migrate-provas-data-prova`
+- Exibida na capa OMR e no PDF completo
+
+---
+
+### 12.5 Ciclo de vida da prova (diagrama)
 
 ```mermaid
 flowchart TD
@@ -449,14 +459,14 @@ flowchart TD
     F --> G[Aluno vê revisão/PDF]
 ```
 
-### 12.2 Capa OMR (`capaProvaHtml.js`)
+### 12.6 Capa OMR (`capaProvaHtml.js`)
 
 - Campos: matéria, data, nome do professor, título;
 - Grade de bolhas A–E × N questões;
 - Versão professor: `?versao=professor` preenche gabarito nas bolhas;
 - Logo embutido em Base64 no HTML.
 
-### 12.3 PDF no dispositivo
+### 12.7 PDF no dispositivo
 
 A API devolve **HTML completo** (`text/html`), não PDF binário:
 
@@ -557,7 +567,16 @@ export async function getApiUrl() {
 | Professor | `HomeProfessor`, `CriarProvaProfessor`, `CorrigirProvaProfessor`, `BancoQuestoesProfessor`, `MediasTurmasProfessor`, ... |
 | Aluno | `HomeAluno`, `CorrecoesProvaAluno`, `BoletimAluno`, `MateriaisAluno`, ... |
 
-### 16.4 Tratamento de erros
+### 16.5 Login e sessão (maio/2026)
+
+| Recurso | Implementação |
+|---------|----------------|
+| Salvar login | `AsyncStorage` — RA por portal (`aluno`, `professor`, `admin`); senha **nunca** salva |
+| Trocar RA | Link na tela de login quando RA está salvo |
+| Sair da conta | `Alert.alert` de confirmação antes do logout |
+| Componentes | `src/components/LoginCamposAcesso.js`, `src/utils/savedLogin.js` |
+
+### 16.6 Tratamento de erros
 
 `AppErrorBoundary` captura exceções React e evita fechamento abrupto do app.
 
@@ -589,7 +608,8 @@ Código armazenado criptografado (`criptografarCodigoRecuperacao`).
 | `npm run migrate-criptografia-dados` | Cifra PII + bcrypt em massa |
 | `npm run migrate-auditoria` | Cria `Audit_Log` |
 | `npm run migrate-correcoes-criado-em` | Coluna `criado_em` em correções |
-| `npm run testar-chave-criptografia` | Valida `DATA_ENCRYPTION_KEY` |
+| `npm run migrate-provas-data-prova` | Coluna `data_prova` em Provas |
+| `npm run seed:turma-sidnei` | Turma piloto Estrutura de Dados |
 
 Scripts SQL idempotentes (`IF NOT EXISTS`) permitem evolução sem recriar o banco.
 
