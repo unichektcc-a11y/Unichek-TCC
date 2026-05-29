@@ -594,6 +594,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
 
   const escolherLeituraManual = useCallback(
     (ordem, letra) => {
+      setModoRevisao('manual');
       setLeiturasManuais((prev) => {
         const len = gabaritoOficial.length || ultimoResultado?.questoes?.length || 0;
         const arr = Array.isArray(prev) && prev.length === len ? [...prev] : Array.from({ length: len }, () => '?');
@@ -610,12 +611,21 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
 
   const revisaoManualParaApi = useMemo(() => {
     if (!analiseJaFeitaSemGravar || !leiturasManuais?.length) return null;
-    if (modoRevisao !== 'manual' && !notaSliderOverride) return null;
+    const orig = leiturasFromOmrQuestoes(ultimoResultado?.questoes || [], leiturasManuais.length);
+    const alterouLeituras = orig.leituras.some((l, i) => l !== leiturasManuais[i]);
+    if (modoRevisao !== 'manual' && !notaSliderOverride && !alterouLeituras) return null;
     return {
       leituras: leiturasManuais,
       nota_zero_dez: clampNota(notaSlider),
     };
-  }, [analiseJaFeitaSemGravar, leiturasManuais, modoRevisao, notaSliderOverride, notaSlider]);
+  }, [
+    analiseJaFeitaSemGravar,
+    leiturasManuais,
+    modoRevisao,
+    notaSliderOverride,
+    notaSlider,
+    ultimoResultado?.questoes,
+  ]);
 
   const ativarModoManual = useCallback(() => {
     const qs = ultimoResultado?.questoes;
@@ -866,7 +876,11 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           if (data.codigo === 'correcao_fora_do_prazo' || res.status === 403) {
             void carregarStatusCorrecao();
           }
-          Alert.alert('Correção', data.message || `Erro HTTP ${res.status}`);
+          const msgErro =
+            data.codigo === 'banco_sem_espaco'
+              ? 'O servidor está sem espaço no banco de dados. Avise o administrador do sistema.'
+              : data.message || `Erro HTTP ${res.status}`;
+          Alert.alert('Correção', msgErro);
           return;
         }
       } else {
@@ -893,7 +907,11 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
           if (data.codigo === 'correcao_fora_do_prazo' || res.status === 403) {
             void carregarStatusCorrecao();
           }
-          Alert.alert('Correção', data.message || `Erro HTTP ${res.status}`);
+          const msgErro =
+            data.codigo === 'banco_sem_espaco'
+              ? 'O servidor está sem espaço no banco de dados. Avise o administrador do sistema.'
+              : data.message || `Erro HTTP ${res.status}`;
+          Alert.alert('Correção', msgErro);
           return;
         }
       }

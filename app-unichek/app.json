@@ -50,7 +50,8 @@
         {
           "cameraPermission": "O UniChek usa a câmera para fotografar a capa e o gabarito no teste de correção."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "web": {
       "favicon": "./assets/favicon.png"

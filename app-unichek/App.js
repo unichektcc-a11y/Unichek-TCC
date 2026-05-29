@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, StatusBar } from 'react-native';
+import { StyleSheet, View, StatusBar, Alert } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AppErrorBoundary from './src/components/AppErrorBoundary';
 
@@ -38,9 +38,18 @@ export default function App() {
   const [gradeTurmaInicial, setGradeTurmaInicial] = useState(null);
 
   const handleLogout = () => {
-    setUsuarioLogado(null);
-    setSenhaDoLoginParaTroca(null);
-    setTelaAtual('HOME');
+    Alert.alert('Sair da conta', 'Deseja realmente sair da conta?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Sair',
+        style: 'destructive',
+        onPress: () => {
+          setUsuarioLogado(null);
+          setSenhaDoLoginParaTroca(null);
+          setTelaAtual('HOME');
+        },
+      },
+    ]);
   };
 
   const irHomePorTipo = (user) => {

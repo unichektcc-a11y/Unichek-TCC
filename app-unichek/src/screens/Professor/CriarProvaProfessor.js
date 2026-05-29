@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
@@ -66,6 +67,42 @@ function questaoCompleta(q) {
   return LETRAS.every((L) => (q.alternativas[L] || '').trim());
 }
 
+function normalizarTextoQuestao(s) {
+  return String(s ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/\s+/g, ' ');
+}
+
+function fingerprintQuestaoLocal(q) {
+  const enun = normalizarTextoQuestao(q.enunciado);
+  const partes = LETRAS.map((L) => normalizarTextoQuestao(q.alternativas?.[L]));
+  const gab = String(q.alternativa_correta || 'A')
+    .trim()
+    .toUpperCase()
+    .charAt(0);
+  return `${enun}|${partes.join('|')}|${gab}`;
+}
+
+/** @returns {number[]} índices 0-based das questões repetidas */
+function indicesQuestoesDuplicadas(questoes) {
+  const vistos = new Map();
+  const dup = new Set();
+  questoes.forEach((q, i) => {
+    if (!questaoCompleta(q)) return;
+    const fp = fingerprintQuestaoLocal(q);
+    if (vistos.has(fp)) {
+      dup.add(i);
+      dup.add(vistos.get(fp));
+    } else {
+      vistos.set(fp, i);
+    }
+  });
+  return [...dup].sort((a, b) => a - b);
+}
+
 function resumoLinha(texto, max = 80) {
   const t = (texto || '').trim().replace(/\s+/g, ' ');
   if (t.length <= max) return t || '—';
@@ -85,6 +122,68 @@ function pdfVersaoQuery(versao) {
   return 'aluno';
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function dataHojeIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function isoParaDataBr(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso).trim())) return '';
+  const [y, m, d] = String(iso).trim().split('-');
+  return `${d}-${m}-${y}`;
+}
+
+function dataBrParaIso(br) {
+  const t = String(br || '').trim();
+  if (!/^\d{2}-\d{2}-\d{4}$/.test(t)) return null;
+  const [d, m, y] = t.split('-').map((x) => parseInt(x, 10));
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const iso = `${y}-${pad2(m)}-${pad2(d)}`;
+  const dt = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return null;
+  if (dt.getFullYear() !== y || dt.getMonth() + 1 !== m || dt.getDate() !== d) return null;
+  return iso;
+}
+
+/** Máscara DD-MM-AAAA: só dígitos, hífens inseridos automaticamente. */
+function mascararDataBrInput(text) {
+  const digits = String(text ?? '').replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+}
+
+function validarDataProvaIso(iso) {
+  return !!iso && /^\d{4}-\d{2}-\d{2}$/.test(String(iso).trim());
+}
+
+function isoParaDate(iso) {
+  const [y, m, d] = String(iso).trim().split('-').map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0);
+}
+
+function dateParaIso(dt) {
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function fmtDataProva(p) {
+  const dp = p?.data_prova;
+  if (dp && /^\d{4}-\d{2}-\d{2}$/.test(String(dp).trim())) {
+    return isoParaDataBr(String(dp).trim());
+  }
+  const raw = p?.dt_criacao;
+  if (!raw) return '';
+  try {
+    return new Date(raw).toLocaleDateString('pt-BR');
+  } catch {
+    return String(raw);
+  }
+}
+
 export default function CriarProvaProfessor({ user, onBack }) {
   const { width: windowWidth } = useWindowDimensions();
   const previewImgMaxW = Math.max(200, Math.min(windowWidth - 56, 520));
@@ -102,6 +201,10 @@ export default function CriarProvaProfessor({ user, onBack }) {
   const [provasExistentes, setProvasExistentes] = useState([]);
 
   const [titulo, setTitulo] = useState('');
+  const [dataProvaIso, setDataProvaIso] = useState(dataHojeIso);
+  const [dataProvaInput, setDataProvaInput] = useState(() => isoParaDataBr(dataHojeIso()));
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [datePickerTemp, setDatePickerTemp] = useState(() => isoParaDate(dataHojeIso()));
   const [materiaId, setMateriaId] = useState(null);
   const [turmaId, setTurmaId] = useState(null);
 
@@ -413,6 +516,51 @@ export default function CriarProvaProfessor({ user, onBack }) {
 
   const etapaIdx = editorTab === 'enunciado' ? 0 : editorTab === 'alternativas' ? 1 : 2;
 
+  const resetDataProvaHoje = () => {
+    const iso = dataHojeIso();
+    setDataProvaIso(iso);
+    setDataProvaInput(isoParaDataBr(iso));
+    setDatePickerTemp(isoParaDate(iso));
+  };
+
+  const onDataProvaInputChange = (text) => {
+    const masked = mascararDataBrInput(text);
+    setDataProvaInput(masked);
+    const iso = dataBrParaIso(masked);
+    if (iso) {
+      setDataProvaIso(iso);
+      setDatePickerTemp(isoParaDate(iso));
+    } else {
+      setDataProvaIso('');
+    }
+  };
+
+  const abrirCalendarioDataProva = () => {
+    const baseIso = validarDataProvaIso(dataProvaIso) ? dataProvaIso : dataHojeIso();
+    setDatePickerTemp(isoParaDate(baseIso));
+    setShowDatePicker(true);
+  };
+
+  const onDataProvaPickerChange = (event, selectedDate) => {
+    if (Platform.OS === 'android') {
+      setShowDatePicker(false);
+      if (event.type === 'dismissed' || !selectedDate) return;
+      const iso = dateParaIso(selectedDate);
+      setDataProvaIso(iso);
+      setDataProvaInput(isoParaDataBr(iso));
+      setDatePickerTemp(selectedDate);
+      return;
+    }
+    if (selectedDate) setDatePickerTemp(selectedDate);
+  };
+
+  const confirmarDataProvaIos = () => {
+    const iso = dateParaIso(datePickerTemp);
+    setDataProvaIso(iso);
+    setDataProvaInput(isoParaDataBr(iso));
+    setShowDatePicker(false);
+  };
+
   const enviarProva = async () => {
     const t = titulo.trim();
     const mid = numId(materiaId);
@@ -425,11 +573,23 @@ export default function CriarProvaProfessor({ user, onBack }) {
       Alert.alert('Sessão', 'Faça login novamente.');
       return;
     }
+    if (!validarDataProvaIso(dataProvaIso)) {
+      Alert.alert('Atenção', 'Informe a data da prova no formato DD-MM-AAAA (ex.: 28-05-2026).');
+      return;
+    }
     const incompletas = questoes.filter((q) => !questaoCompleta(q));
     if (incompletas.length) {
       Alert.alert(
         'Questões incompletas',
         'Toda questão precisa ter enunciado, as cinco alternativas escritas e o gabarito marcado.',
+      );
+      return;
+    }
+    const dups = indicesQuestoesDuplicadas(questoes);
+    if (dups.length) {
+      Alert.alert(
+        'Questões repetidas',
+        `As questões ${dups.map((i) => i + 1).join(', ')} são iguais (mesmo enunciado e alternativas). Remova ou altere a duplicata antes de salvar.`,
       );
       return;
     }
@@ -445,6 +605,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
           id_materia: mid,
           id_turma: tid,
           titulo: t,
+          data_prova: dataProvaIso.trim(),
           questoes: questoes.map((q) => ({
             enunciado: q.enunciado.trim(),
             alternativa_correta: (q.alternativa_correta || 'A').toUpperCase().trim(),
@@ -484,6 +645,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
         botoes.push({ text: 'OK' });
         Alert.alert('Sucesso', data.message || 'Prova criada.', botoes);
         setTitulo('');
+        resetDataProvaHoje();
         setMateriaId(null);
         setTurmaId(null);
         setQuestoes([criarQuestaoEmBranco()]);
@@ -517,6 +679,10 @@ export default function CriarProvaProfessor({ user, onBack }) {
       Alert.alert('Sessão', 'Faça login novamente.');
       return;
     }
+    if (!validarDataProvaIso(dataProvaIso)) {
+      Alert.alert('Atenção', 'Informe a data da prova no formato DD-MM-AAAA (ex.: 28-05-2026).');
+      return;
+    }
     if (!Number.isFinite(n) || n < 1 || n > 200) {
       Alert.alert('Quantidade', 'Informe um número entre 1 e 200 de questões a sortear.');
       return;
@@ -533,6 +699,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
           id_materia: mid,
           id_turma: tid,
           titulo: t,
+          data_prova: dataProvaIso.trim(),
           quantidade_questoes: n,
         }),
       });
@@ -561,6 +728,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
         botoes.push({ text: 'OK' });
         Alert.alert('Sucesso', data.message || 'Prova criada.', botoes);
         setTitulo('');
+        resetDataProvaHoje();
         setMateriaId(null);
         setTurmaId(null);
         setQuestoes([criarQuestaoEmBranco()]);
@@ -1034,6 +1202,62 @@ export default function CriarProvaProfessor({ user, onBack }) {
               onChangeText={setTitulo}
             />
 
+            <Text style={styles.label}>Data da prova</Text>
+            <View style={styles.dataProvaRow}>
+              <TextInput
+                style={[styles.input, styles.dataProvaInput]}
+                placeholder="DD-MM-AAAA"
+                placeholderTextColor="#999"
+                value={dataProvaInput}
+                onChangeText={onDataProvaInputChange}
+                autoCapitalize="none"
+                keyboardType="numeric"
+                maxLength={10}
+              />
+              <TouchableOpacity
+                style={styles.dataProvaCalBtn}
+                onPress={abrirCalendarioDataProva}
+                accessibilityLabel="Selecionar data no calendário"
+                activeOpacity={0.85}
+              >
+                <MaterialCommunityIcons name="calendar" size={24} color="#3949AB" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.hint}>Dia da avaliação — aparece na capa OMR (formato DD-MM-AAAA).</Text>
+
+            {showDatePicker && Platform.OS === 'android' && (
+              <DateTimePicker
+                value={datePickerTemp}
+                mode="date"
+                display="default"
+                onChange={onDataProvaPickerChange}
+              />
+            )}
+
+            {showDatePicker && Platform.OS === 'ios' && (
+              <Modal transparent animationType="slide" visible={showDatePicker}>
+                <View style={styles.datePickerOverlay}>
+                  <View style={styles.datePickerSheet}>
+                    <View style={styles.datePickerBar}>
+                      <TouchableOpacity onPress={() => setShowDatePicker(false)}>
+                        <Text style={styles.datePickerCancel}>Cancelar</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={confirmarDataProvaIos}>
+                        <Text style={styles.datePickerOk}>Confirmar</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <DateTimePicker
+                      value={datePickerTemp}
+                      mode="date"
+                      display="spinner"
+                      onChange={onDataProvaPickerChange}
+                      locale="pt-BR"
+                    />
+                  </View>
+                </View>
+              </Modal>
+            )}
+
             <Text style={styles.label}>Matéria</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsRow}>
               {materias.map((m) => {
@@ -1236,7 +1460,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                           <Text style={styles.provaMeta}>
                             {p.nome_materia} · {p.nome_turma} ({p.turno_turma})
                           </Text>
-                          <Text style={styles.provaMetaDim}>{fmtData(p.dt_criacao)}</Text>
+                          <Text style={styles.provaMetaDim}>Data: {fmtDataProva(p)}</Text>
                           <Text style={styles.provaToquePdf}>Pré-visualizar / baixar PDF</Text>
                         </View>
                         <MaterialCommunityIcons name="chevron-right" size={22} color="#BDBDBD" />
@@ -1300,7 +1524,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                   </Text>
                 )}
                 {provaPdfModal && (
-                  <Text style={styles.previewMetaDim}>{fmtData(provaPdfModal.dt_criacao)}</Text>
+                  <Text style={styles.previewMetaDim}>Data: {fmtDataProva(previewProva || provaPdfModal)}</Text>
                 )}
               </View>
               <TouchableOpacity
@@ -1372,7 +1596,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                   <Text style={styles.previewCapaInstr}>
                     {previewVersao === 'professor'
                       ? 'A bolha preenchida indica a alternativa correta de cada questão (uso interno do professor).'
-                      : 'O aluno preenche a identificação e marca uma bolha por questão.'}
+                      : 'O aluno escreve nome e RA no topo e marca uma bolha por questão no gabarito.'}
                   </Text>
                   <View style={styles.previewBolhasGrid}>
                     {previewQuestoes.map((q, i) => {
@@ -1629,6 +1853,48 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#212121',
   },
+  dataProvaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  dataProvaInput: {
+    flex: 1,
+    marginBottom: 0,
+    marginRight: 10,
+  },
+  dataProvaCalBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#E8EAF6',
+    borderWidth: 1,
+    borderColor: '#C5CAE9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  datePickerOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  datePickerSheet: {
+    backgroundColor: '#FFF',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingBottom: 24,
+  },
+  datePickerBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEEEEE',
+  },
+  datePickerCancel: { fontSize: 16, color: '#757575' },
+  datePickerOk: { fontSize: 16, fontWeight: '700', color: '#3949AB' },
   chipsRow: { marginBottom: 14 },
   chip: {
     paddingHorizontal: 16,
