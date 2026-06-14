@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -14,6 +15,9 @@ import { Picker } from '@react-native-picker/picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
+
+const ADMIN_COLOR = '#B22222';
 
 function baseCurso(nomeTurma) {
   return String(nomeTurma || '').split(' - ')[0].trim() || String(nomeTurma || '').trim();
@@ -32,6 +36,7 @@ function unidadeCurso(nomeTurma) {
 }
 
 export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [turmas, setTurmas] = useState([]);
@@ -373,7 +378,7 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack}>
           <MaterialCommunityIcons name="arrow-left" size={30} color="#FFF" />
         </TouchableOpacity>
@@ -449,10 +454,13 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
                 </View>
               </View>
               {gradesSelecionadas.length > 0 ? (
-                <TouchableOpacity style={styles.btnExcluirLote} onPress={excluirGradesSelecionadas}>
-                  <MaterialCommunityIcons name="trash-can-outline" size={17} color="#FFF" />
-                  <Text style={styles.btnExcluirLoteTxt}>Excluir {gradesSelecionadas.length} selecionada(s)</Text>
-                </TouchableOpacity>
+                <AppButton
+                  title={`Excluir ${gradesSelecionadas.length} selecionada(s)`}
+                  icon="trash-can-outline"
+                  variant="danger"
+                  onPress={excluirGradesSelecionadas}
+                  style={{ marginBottom: 10 }}
+                />
               ) : null}
 
               <Text style={styles.sliderLabel}>Filtrar por curso</Text>
@@ -739,16 +747,26 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
                         ) : null}
                         <Text style={styles.conteudoLabel}>PDF da ementa</Text>
                         <View style={styles.pdfRow}>
-                          <TouchableOpacity style={styles.btnPdf} onPress={() => anexarPdfEmenta(m.id)}>
-                            <MaterialCommunityIcons name="file-pdf-box" size={19} color="#B22222" />
-                            <Text style={styles.btnPdfTxt}>
-                              {c.ementa_pdf_nome || c.tem_ementa_pdf ? 'Trocar PDF' : 'Anexar PDF'}
-                            </Text>
-                          </TouchableOpacity>
+                          <AppButton
+                            title={c.ementa_pdf_nome || c.tem_ementa_pdf ? 'Trocar PDF' : 'Anexar PDF'}
+                            icon="file-pdf-box"
+                            variant="outline"
+                            color="#B22222"
+                            onPress={() => anexarPdfEmenta(m.id)}
+                            style={{ flex: 1 }}
+                            size="sm"
+                          />
                           {c.ementa_pdf_nome || c.tem_ementa_pdf ? (
-                            <TouchableOpacity style={styles.btnPdfRemove} onPress={() => removerPdfEmenta(m.id)}>
-                              <MaterialCommunityIcons name="close" size={18} color="#B22222" />
-                            </TouchableOpacity>
+                            <AppButton
+                              title=""
+                              icon="close"
+                              variant="outline"
+                              color="#B22222"
+                              onPress={() => removerPdfEmenta(m.id)}
+                              fullWidth={false}
+                              size="sm"
+                              style={{ marginLeft: 8, width: 48, paddingHorizontal: 0 }}
+                            />
                           ) : null}
                         </View>
                         {c.ementa_pdf_nome || c.tem_ementa_pdf ? (
@@ -792,16 +810,14 @@ export default function GerenciarGradeCurricular({ onBack, turmaInicialId }) {
               })
             )}
 
-            <TouchableOpacity style={styles.btnSalvar} onPress={salvar} disabled={salvando}>
-              {salvando ? (
-                <ActivityIndicator color="#FFF" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="content-save-check" size={20} color="#FFF" />
-                  <Text style={styles.btnSalvarTxt}>Salvar grade deste semestre</Text>
-                </>
-              )}
-            </TouchableOpacity>
+            <AppButton
+              title="Salvar grade deste semestre"
+              icon="content-save-check"
+              color={ADMIN_COLOR}
+              onPress={salvar}
+              loading={salvando}
+              style={{ marginTop: 10 }}
+            />
           </View>
           </>
           )}
@@ -817,7 +833,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F5F5' },
   header: {
     backgroundColor: '#1A4371',
-    paddingTop: 50,
     paddingBottom: 20,
     paddingHorizontal: 20,
     flexDirection: 'row',

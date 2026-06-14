@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -12,6 +13,9 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
+
+const PROFESSOR_COLOR = '#1A237E';
 
 function numId(v) {
   const n = Number(v);
@@ -19,6 +23,7 @@ function numId(v) {
 }
 
 export default function LancamentoTrabalhosProfessor({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [materias, setMaterias] = useState([]);
@@ -149,7 +154,7 @@ export default function LancamentoTrabalhosProfessor({ user, onBack }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack}>
           <MaterialCommunityIcons name="arrow-left" size={28} color="#FFF" />
         </TouchableOpacity>
@@ -196,9 +201,7 @@ export default function LancamentoTrabalhosProfessor({ user, onBack }) {
             <TextInput style={styles.input} placeholder="Descrição (opcional)" value={descricao} onChangeText={setDescricao} />
             <TextInput style={styles.input} placeholder="Nota de 0 a 10" value={nota} onChangeText={setNota} keyboardType="decimal-pad" />
 
-            <TouchableOpacity style={styles.btnSalvar} onPress={salvar} disabled={salvando}>
-              {salvando ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnTxt}>Lançar nota</Text>}
-            </TouchableOpacity>
+            <AppButton title="Lançar nota" icon="content-save-outline" color={PROFESSOR_COLOR} onPress={salvar} loading={salvando} />
           </View>
 
           <Text style={styles.sectionTitle}>Trabalhos lançados</Text>
@@ -227,7 +230,7 @@ export default function LancamentoTrabalhosProfessor({ user, onBack }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F6FF' },
-  header: { backgroundColor: '#1A237E', paddingTop: 50, paddingBottom: 18, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { backgroundColor: '#1A237E', paddingBottom: 18, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: '#FFF', fontSize: 19, fontWeight: 'bold' },
   loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   loadingTxt: { marginTop: 10, color: '#3949AB' },

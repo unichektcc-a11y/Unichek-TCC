@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   View,
@@ -13,6 +14,9 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import { Picker } from '@react-native-picker/picker';
+import AppButton from '../../components/AppButton';
+
+const ADMIN_COLOR = '#C62828';
 
 function nomeCursoSemTurno(nome) {
   return String(nome || '').replace(/\s*\([^)]*\)\s*$/g, '').trim();
@@ -23,6 +27,7 @@ function unidadePorNome(nome) {
 }
 
 export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [loading, setLoading] = useState(false);
   const [turmas, setTurmas] = useState([]);
   const [nomeAntigoSalvo, setNomeAntigoSalvo] = useState('');
@@ -367,7 +372,7 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack}>
           <MaterialCommunityIcons name="arrow-left" size={30} color="#FFF" />
         </TouchableOpacity>
@@ -457,9 +462,13 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
             </Picker>
           </View>
 
-          <TouchableOpacity style={styles.btnSalvar} onPress={salvarTurmas}>
-            <Text style={styles.btnSalvarText}>{editandoId ? 'SALVAR ALTERAÇÃO' : 'CRIAR CURSO'}</Text>
-          </TouchableOpacity>
+          <AppButton
+            title={editandoId ? 'Salvar alteração' : 'Criar curso'}
+            icon="content-save-outline"
+            color={ADMIN_COLOR}
+            onPress={salvarTurmas}
+            style={{ marginTop: 10 }}
+          />
 
           {editandoId && (
             <TouchableOpacity
@@ -477,10 +486,13 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
 
         <Text style={styles.subTitulo}>Cursos cadastrados</Text>
         {gruposSelecionados.length > 0 ? (
-          <TouchableOpacity style={styles.btnExcluirLote} onPress={excluirGruposSelecionados}>
-            <MaterialCommunityIcons name="trash-can-outline" size={18} color="#FFF" />
-            <Text style={styles.btnExcluirLoteTxt}>Excluir {gruposSelecionados.length} selecionado(s)</Text>
-          </TouchableOpacity>
+          <AppButton
+            title={`Excluir ${gruposSelecionados.length} selecionado(s)`}
+            icon="trash-can-outline"
+            variant="danger"
+            onPress={excluirGruposSelecionados}
+            style={{ marginTop: 10 }}
+          />
         ) : null}
 
         {loading && turmas.length === 0 ? <ActivityIndicator size="large" color="#a52514" style={{ marginTop: 20 }} /> : null}
@@ -627,9 +639,7 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
               </ScrollView>
             )}
 
-            <TouchableOpacity style={styles.modalBtnSalvar} onPress={salvarAlunosTurma} disabled={salvandoAlunos || elencoLoading}>
-              {salvandoAlunos ? <ActivityIndicator color="#FFF" /> : <Text style={styles.modalBtnSalvarTxt}>Guardar vínculos</Text>}
-            </TouchableOpacity>
+            <AppButton title="Guardar vínculos" icon="content-save-outline" color={ADMIN_COLOR} onPress={salvarAlunosTurma} loading={salvandoAlunos} disabled={salvandoAlunos || elencoLoading} style={{ marginTop: 12 }} />
           </View>
         </View>
       </Modal>
@@ -684,9 +694,7 @@ export default function GerenciarTurmas({ onBack, onAbrirGrade }) {
               </ScrollView>
             )}
 
-            <TouchableOpacity style={styles.modalBtnSalvar} onPress={salvarProfessoresTurma} disabled={salvandoProfessores || professoresLoading}>
-              {salvandoProfessores ? <ActivityIndicator color="#FFF" /> : <Text style={styles.modalBtnSalvarTxt}>Guardar professores</Text>}
-            </TouchableOpacity>
+            <AppButton title="Guardar professores" icon="content-save-outline" color={ADMIN_COLOR} onPress={salvarProfessoresTurma} loading={salvandoProfessores} disabled={salvandoProfessores || professoresLoading} style={{ marginTop: 12 }} />
           </View>
         </View>
       </Modal>
@@ -698,7 +706,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F5F5' },
   header: {
     backgroundColor: '#1A4371',
-    paddingTop: 50,
     paddingBottom: 20,
     paddingHorizontal: 20,
     flexDirection: 'row',

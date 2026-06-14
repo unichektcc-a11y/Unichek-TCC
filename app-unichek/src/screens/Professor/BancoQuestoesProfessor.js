@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -16,9 +17,12 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
-import { uriImagemQuestao } from '../../utils/imagemQuestao';
+import { uriImagemQuestao, temImagemQuestao } from '../../utils/imagemQuestao';
+import AppButton from '../../components/AppButton';
+import { buildButtonStyles } from '../../theme/appButtons';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
+const BTN_THEME = buildButtonStyles('#3949AB');
 
 const TABS_CONFIG = [
   { key: 'enunciado', label: 'Enunciado', sub: 'comando + imagem', icon: 'text-box-outline' },
@@ -126,6 +130,7 @@ function itemCorrespondeConsulta(item, palavras) {
 }
 
 export default function BancoQuestoesProfessor({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(8);
   const blueTheme = {
     primary: '#1A237E',
     secondary: '#3949AB',
@@ -146,6 +151,7 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
   const [questao, setQuestao] = useState(() => criarQuestaoEmBranco());
   const [editandoId, setEditandoId] = useState(null);
   const [editorTab, setEditorTab] = useState('enunciado');
+  const [carregandoQuestaoEdicao, setCarregandoQuestaoEdicao] = useState(false);
 
   const pidNum = numId(user?.id);
   const pid = Number.isFinite(pidNum) ? pidNum : null;
@@ -291,13 +297,28 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
     setAbaPrincipal('lista');
   };
 
-  const iniciarEdicao = (item) => {
+  const iniciarEdicao = async (item) => {
     const id = numId(item?.id);
-    if (!Number.isFinite(id)) return;
+    if (!Number.isFinite(id) || !Number.isFinite(pid)) return;
     setEditandoId(id);
-    setQuestao(itemParaFormulario(item));
     setEditorTab('enunciado');
     setAbaPrincipal('editor');
+    setQuestao(itemParaFormulario({ ...item, imagem: null }));
+    setCarregandoQuestaoEdicao(true);
+    try {
+      const baseUrl = await getApiUrl();
+      const res = await fetch(`${baseUrl}/professor/${pid}/banco-questoes/${id}`);
+      const data = await res.json();
+      if (data.success && data.questao) {
+        setQuestao(itemParaFormulario(data.questao));
+      } else if (!data.success && data.message) {
+        Alert.alert('Questão', data.message);
+      }
+    } catch {
+      Alert.alert('Erro', 'Não foi possível carregar os dados completos da questão.');
+    } finally {
+      setCarregandoQuestaoEdicao(false);
+    }
   };
 
   const irNovaQuestao = () => {
@@ -507,10 +528,7 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
             })}
           </View>
 
-          <TouchableOpacity style={styles.btnOutline} onPress={irProximaEtapa}>
-            <Text style={styles.btnOutlineTxt}>Continuar para alternativas</Text>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={blueTheme.secondary} />
-          </TouchableOpacity>
+          <AppButton title="Continuar para alternativas" variant="outline" iconRight="arrow-right" color="#3949AB" onPress={irProximaEtapa} style={{ marginTop: 14 }} />
         </>
       );
     }
@@ -535,14 +553,8 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
               />
             </View>
           ))}
-          <TouchableOpacity style={styles.btnGhost} onPress={() => setEditorTab('enunciado')}>
-            <MaterialCommunityIcons name="chevron-left" size={22} color={blueTheme.secondary} />
-            <Text style={styles.btnGhostTxt}>Voltar ao enunciado</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.btnOutline} onPress={irGabarito}>
-            <Text style={styles.btnOutlineTxt}>Continuar para o gabarito</Text>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={blueTheme.secondary} />
-          </TouchableOpacity>
+          <AppButton title="Voltar ao enunciado" variant="ghost" icon="chevron-left" color="#3949AB" onPress={() => setEditorTab('enunciado')} fullWidth={false} />
+          <AppButton title="Continuar para o gabarito" variant="outline" iconRight="arrow-right" color="#3949AB" onPress={irGabarito} style={{ marginTop: 14 }} />
         </>
       );
     }
@@ -552,6 +564,13 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
         <View style={styles.enunciadoResumoCaixa}>
           <Text style={styles.enunciadoResumoTit}>Enunciado</Text>
           <Text style={styles.enunciadoResumoTxt}>{resumoLinha(questao.enunciado, 220)}</Text>
+          {questao.imagem ? (
+            <Image
+              source={{ uri: uriImagemQuestao(questao.imagem) || questao.imagem }}
+              style={[styles.gabaritoImgPreview, { height: Math.min(alturaParaPx(questao.imagem_altura), 120) }]}
+              resizeMode="contain"
+            />
+          ) : null}
         </View>
         <View style={styles.gabaritoLista}>
           {LETRAS.map((letra) => {
@@ -582,10 +601,7 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
             );
           })}
         </View>
-        <TouchableOpacity style={styles.btnGhost} onPress={() => setEditorTab('alternativas')}>
-          <MaterialCommunityIcons name="chevron-left" size={22} color={blueTheme.secondary} />
-          <Text style={styles.btnGhostTxt}>Revisar alternativas</Text>
-        </TouchableOpacity>
+        <AppButton title="Revisar alternativas" variant="ghost" icon="chevron-left" color="#3949AB" onPress={() => setEditorTab('alternativas')} fullWidth={false} />
       </>
     );
   };
@@ -603,7 +619,7 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
       <View style={styles.container}>
         <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
 
-        <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
+        <View style={[styles.header, { backgroundColor: blueTheme.primary , paddingTop: headerPadTop }]}>
           <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
             <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
           </TouchableOpacity>
@@ -697,10 +713,7 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
               <>
                 <View style={styles.listaTurmaCab}>
                   <Text style={[styles.sectionHeading, { marginTop: 6, marginBottom: 8 }]}>Questões desta matéria</Text>
-                  <TouchableOpacity style={styles.btnNovaInline} onPress={irNovaQuestao} activeOpacity={0.88}>
-                    <MaterialCommunityIcons name="plus" size={20} color="#FFF" />
-                    <Text style={styles.btnNovaInlineTxt}>Nova questão</Text>
-                  </TouchableOpacity>
+                  <AppButton title="Nova questão" icon="plus" color="#3949AB" onPress={irNovaQuestao} size="sm" fullWidth={false} />
                 </View>
                 <Text style={styles.hintListaSub}>
                   Toque numa linha para abrir no editor, ou no ícone de lixeira para excluir.
@@ -750,7 +763,14 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
                           <Text style={styles.itemBancoMeta}>
                             {item.nome_criador || 'Professor'} · {fmtData(item.dt_criacao)} · gabarito{' '}
                             {String(item.alternativa_correta || '?').toUpperCase().charAt(0)}
+                            {temImagemQuestao(item) ? ' · com figura' : ''}
                           </Text>
+                          {temImagemQuestao(item) ? (
+                            <View style={styles.badgeImagemLista}>
+                              <MaterialCommunityIcons name="image-outline" size={13} color="#3949AB" />
+                              <Text style={styles.badgeImagemListaTxt}>Imagem no enunciado</Text>
+                            </View>
+                          ) : null}
                         </View>
                         <MaterialCommunityIcons name="chevron-right" size={22} color="#BDBDBD" style={{ marginLeft: 4 }} />
                       </TouchableOpacity>
@@ -827,11 +847,20 @@ export default function BancoQuestoesProfessor({ user, onBack }) {
                     );
                   })}
                 </View>
-                <View style={styles.etapaPainel}>{renderPainelEtapa()}</View>
+                <View style={styles.etapaPainel}>
+                  {carregandoQuestaoEdicao ? (
+                    <View style={styles.carregandoQuestaoWrap}>
+                      <ActivityIndicator color={blueTheme.secondary} />
+                      <Text style={styles.carregandoQuestaoTxt}>Carregando questão…</Text>
+                    </View>
+                  ) : (
+                    renderPainelEtapa()
+                  )}
+                </View>
                 <TouchableOpacity
-                  style={[styles.primaryBtn, saving && styles.primaryBtnDisabled]}
+                  style={[styles.primaryBtn, (saving || carregandoQuestaoEdicao) && styles.primaryBtnDisabled]}
                   onPress={salvarNoBanco}
-                  disabled={saving}
+                  disabled={saving || carregandoQuestaoEdicao}
                 >
                   {saving ? (
                     <ActivityIndicator color="#FFF" />
@@ -1052,18 +1081,10 @@ const styles = StyleSheet.create({
     color: '#212121',
   },
   textAreaGrande: { minHeight: 140 },
-  btnOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#3949AB',
-    marginTop: 14,
-    backgroundColor: '#FAFBFF',
-  },
-  btnOutlineTxt: { color: '#3949AB', fontWeight: 'bold', fontSize: 15, marginRight: 6 },
+  btnOutline: { ...BTN_THEME.outline, marginTop: 14 },
+  btnOutlineTxt: BTN_THEME.outlineText,
+  btnGhost: BTN_THEME.ghost,
+  btnGhostTxt: BTN_THEME.ghostText,
   opLinha: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },
   opBadge: {
     width: 36,
@@ -1076,14 +1097,6 @@ const styles = StyleSheet.create({
   },
   opBadgeTxt: { fontWeight: 'bold', fontSize: 16 },
   inputOpcao: { flex: 1, textAlignVertical: 'top', minHeight: 64 },
-  btnGhost: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingVertical: 10,
-    marginTop: 4,
-  },
-  btnGhostTxt: { color: '#3949AB', fontSize: 15, fontWeight: '600', marginLeft: 2 },
   enunciadoResumoCaixa: {
     backgroundColor: '#F5F7FF',
     borderRadius: 12,
@@ -1230,4 +1243,23 @@ const styles = StyleSheet.create({
   alturaChipTitSel: { color: '#1A237E' },
   alturaChipSub: { fontSize: 10, color: '#9E9E9E', marginTop: 2 },
   alturaChipDis: { color: '#BDBDBD' },
+  badgeImagemLista: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: '#E8EAF6',
+  },
+  badgeImagemListaTxt: { fontSize: 11, fontWeight: '600', color: '#3949AB', marginLeft: 4 },
+  gabaritoImgPreview: {
+    width: '100%',
+    marginTop: 10,
+    borderRadius: 8,
+    backgroundColor: '#FFF',
+  },
+  carregandoQuestaoWrap: { alignItems: 'center', paddingVertical: 32 },
+  carregandoQuestaoTxt: { marginTop: 10, fontSize: 14, color: '#757575' },
 });

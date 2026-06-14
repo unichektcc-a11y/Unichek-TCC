@@ -1,45 +1,44 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React from 'react';
-import { StyleSheet, View, Image, TouchableOpacity, Text, Dimensions } from 'react-native';
+import { StyleSheet, View, Image, Text, Dimensions } from 'react-native';
+import AppButton from '../../components/AppButton';
 
 const { width } = Dimensions.get('window');
 
 export default function HomeScreen({ onNavigate }) {
+  const { safeTop } = useEdgeToEdgeScreen(0);
   return (
-    <View style={styles.container}>
-      {/* Área da Logo */}
+    <View style={[styles.container, { paddingTop: safeTop }]}>
       <View style={styles.header}>
-        <Image 
-          source={require('../../../imgs/APPlogo1.png')} 
-          style={styles.logo} 
-        />
+        <Image source={require('../../../imgs/APPlogo1.png')} style={styles.logo} />
         <Text style={styles.titulo}>UniCheck</Text>
       </View>
 
-      {/* Área dos Botões */}
       <View style={styles.menu}>
-        <TouchableOpacity 
-          style={[styles.botao, {backgroundColor: '#1A4371'}]} 
+        <AppButton
+          title="Portal do Professor"
+          color="#1A4371"
           onPress={() => onNavigate('LOGIN_PROFESSOR')}
-        >
-          <Text style={styles.botaoTexto}>Portal do Professor</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={[styles.botao, {backgroundColor: '#7DB643'}]} 
+          fullWidth={false}
+          style={styles.menuBtn}
+        />
+        <AppButton
+          title="Portal do Aluno"
+          color="#2E7D32"
           onPress={() => onNavigate('LOGIN_ALUNO')}
-        >
-          <Text style={styles.botaoTexto}>Portal do Aluno</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={styles.adminLink} 
+          fullWidth={false}
+          style={styles.menuBtn}
+        />
+        <AppButton
+          title="Acesso Administrativo"
+          variant="outline"
+          color="#B22222"
           onPress={() => onNavigate('LOGIN_ADMIN')}
-        >
-          <Text style={styles.adminTexto}>Acesso Administrativo</Text>
-        </TouchableOpacity>
+          fullWidth={false}
+          style={[styles.menuBtn, styles.menuBtnLast]}
+        />
       </View>
 
-      {/* Assinatura no Rodapé */}
       <Text style={styles.footer}>v1.0.2 - Desenvolvido pela Equipe UniCheck</Text>
     </View>
   );
@@ -77,36 +76,16 @@ const styles = StyleSheet.create({
   menu: {
     width: '100%',
     alignItems: 'center',
-    paddingBottom: 20
+    paddingHorizontal: 24,
+    paddingBottom: 20,
   },
-  botao: { 
-    width: width * 0.85, 
-    height: 65, 
-    borderRadius: 15, 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    marginBottom: 20,
-    elevation: 5, // Sombra no Android
-    shadowColor: '#000', // Sombra no iOS
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
+  menuBtn: {
+    width: width * 0.85,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
-  botaoTexto: { 
-    color: '#FFF', 
-    fontWeight: 'bold', 
-    fontSize: 18,
-    textTransform: 'uppercase'
-  },
-  adminLink: { 
-    marginTop: 10, 
-    padding: 15 
-  },
-  adminTexto: { 
-    color: '#B22222', 
-    fontSize: 16, 
-    textDecorationLine: 'underline', 
-    fontWeight: '700' 
+  menuBtnLast: {
+    marginBottom: 0,
   },
   footer: { 
     color: '#ADB5BD', 

@@ -15,6 +15,7 @@ const { execSync } = require('child_process');
 const raiz = path.join(__dirname, '..');
 const mdPath = path.join(raiz, 'COMO-FUNCIONA.md');
 const htmlPath = path.join(raiz, 'COMO-FUNCIONA.html');
+const htmlDocPath = path.join(__dirname, 'COMO-FUNCIONA.html');
 const pdfPath = path.join(raiz, 'COMO-FUNCIONA.pdf');
 const cssPath = path.join(__dirname, 'como-funciona-pdf.css');
 const querPdf = process.argv.includes('--pdf');
@@ -66,7 +67,9 @@ function gerarHtml() {
 </html>`;
 
     fs.writeFileSync(htmlPath, html, 'utf8');
+    fs.writeFileSync(htmlDocPath, html, 'utf8');
     console.log('[UniCheck] HTML gerado:', htmlPath);
+    console.log('[UniCheck] Cópia para estudo:', htmlDocPath);
     return htmlPath;
 }
 

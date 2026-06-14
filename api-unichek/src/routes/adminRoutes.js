@@ -139,12 +139,14 @@ function registerAdminRoutes(app, deps) {
         try {
             const payload = adminService.normalizarPayloadUsuario(req.body);
             const pool = await poolConnect();
-            const { userId, payload: p } = await adminService.criarUsuario(pool, deps, payload);
+            const { userId, payload: p, reativado } = await adminService.criarUsuario(pool, deps, payload);
 
             void registrarAuditoria(pool, {
                 categoria: 'usuario',
-                acao: 'cadastro',
-                descricao: `Usuário cadastrado: ${p.nome} (RA ${p.ra}, perfil ${p.tipo})`,
+                acao: reativado ? 'reativacao' : 'cadastro',
+                descricao: reativado
+                    ? `Usuário reativado: ${p.nome} (RA ${p.ra}, perfil ${p.tipo})`
+                    : `Usuário cadastrado: ${p.nome} (RA ${p.ra}, perfil ${p.tipo})`,
                 entidade_tipo: 'usuario',
                 entidade_id: userId,
                 detalhes: {
@@ -152,12 +154,16 @@ function registerAdminRoutes(app, deps) {
                     id_turma: p.id_turma,
                     turmas_professor: p.turmas_professor,
                     origem_solicitacao: p.id_solicitacao_acesso,
+                    reativado: !!reativado,
                 },
                 ...contextoExecutor(req),
             });
 
             respostaOk(res, {
-                message: 'Usuário cadastrado com sucesso.',
+                message: reativado
+                    ? 'Usuário reativado com sucesso. Senha inicial: 1234 (troca obrigatória no 1º login).'
+                    : 'Usuário cadastrado com sucesso.',
+                reativado: !!reativado,
                 usuario: {
                     id: userId,
                     nome: p.nome,
@@ -215,6 +221,57 @@ function registerAdminRoutes(app, deps) {
         }
     });
 
+    app.post('/admin/usuarios/:id/reativar', async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) {
+            return res.status(400).json({ success: false, message: 'ID inválido.' });
+        }
+        try {
+            const pool = await poolConnect();
+            const info = await adminService.reativarUsuarioPorId(pool, deps, id);
+            void registrarAuditoria(pool, {
+                categoria: 'usuario',
+                acao: 'reativacao',
+                descricao: `Usuário reativado: ${info.nome} (RA ${info.ra}, perfil ${info.tipo})`,
+                entidade_tipo: 'usuario',
+                entidade_id: id,
+                ...contextoExecutor(req),
+            });
+            respostaOk(res, {
+                message: `Usuário reativado. Senha inicial: ${SENHA_PADRAO} (troca obrigatória no 1º login).`,
+            });
+        } catch (err) {
+            respostaErro(res, err);
+        }
+    });
+
+    app.post('/admin/usuarios/:id/inativar', async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) {
+            return res.status(400).json({ success: false, message: 'ID inválido.' });
+        }
+        try {
+            const pool = await poolConnect();
+            const row = await pool.request().input('id', sql.Int, id).query('SELECT nome, ra, tipo FROM Usuarios WHERE id = @id');
+            if (!row.recordset.length) {
+                return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+            }
+            const u = row.recordset[0];
+            await adminService.inativarUsuario(pool, deps, id);
+            void registrarAuditoria(pool, {
+                categoria: 'usuario',
+                acao: 'inativacao',
+                descricao: `Usuário inativado: ${u.nome} (RA ${u.ra}, perfil ${u.tipo})`,
+                entidade_tipo: 'usuario',
+                entidade_id: id,
+                ...contextoExecutor(req),
+            });
+            respostaOk(res, { message: 'Usuário inativado.' });
+        } catch (err) {
+            respostaErro(res, err);
+        }
+    });
+
     app.delete('/admin/usuarios/:id', async (req, res) => {
         const id = parseInt(req.params.id, 10);
         if (!Number.isFinite(id)) {
@@ -222,7 +279,20 @@ function registerAdminRoutes(app, deps) {
         }
         try {
             const pool = await poolConnect();
-            const row = await pool.request().input('id', sql.Int, id).query('SELECT ra FROM Usuarios WHERE id = @id');
+            const temAtivo = await deps.usuariosTemAtivo(pool);
+            const colAtivo = temAtivo ? ', ativo' : '';
+            const row = await pool.request().input('id', sql.Int, id).query(`SELECT ra${colAtivo} FROM Usuarios WHERE id = @id`);
+            if (!row.recordset.length) {
+                return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+            }
+            const reg = row.recordset[0];
+            if (temAtivo && reg.ativo !== false && reg.ativo !== 0) {
+                return res.status(400).json({
+                    success: false,
+                    codigo: 'usuario_ativo',
+                    message: 'Inative o usuário antes de excluí-lo permanentemente.',
+                });
+            }
             const transaction = new sql.Transaction(pool);
             await transaction.begin();
             try {

@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -11,8 +12,10 @@ import {
   Alert,
   StatusBar,
   Pressable,
+  useWindowDimensions,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import AppButton from '../components/AppButton';
 import { Picker } from '@react-native-picker/picker';
 import { getApiUrl } from '../config/api';
 
@@ -37,7 +40,9 @@ const MESES_PT = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
 ];
-const DIAS_SEMANA = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const COLS_SEMANA = 7;
+const CALENDAR_H_MARGIN = 16;
 
 const TIPOS_EVENTO = [
   { value: 'prova', label: 'Prova' },
@@ -78,10 +83,9 @@ function formatarDataCurta(dateStr) {
 function buildMonthCells(ano, mes) {
   const lastDay = new Date(ano, mes, 0).getDate();
   const first = new Date(ano, mes - 1, 1);
-  let w = first.getDay();
-  const offsetMon = (w + 6) % 7;
+  const offsetDom = first.getDay(); // 0 = domingo — semana começa no domingo
   const cells = [];
-  for (let i = 0; i < offsetMon; i += 1) cells.push({ key: `e-${i}`, empty: true });
+  for (let i = 0; i < offsetDom; i += 1) cells.push({ key: `e-${i}`, empty: true });
   for (let d = 1; d <= lastDay; d += 1) {
     cells.push({
       key: `d-${d}`,
@@ -94,6 +98,14 @@ function buildMonthCells(ano, mes) {
     cells.push({ key: `t-${cells.length}`, empty: true });
   }
   return cells;
+}
+
+function chunkWeeks(cells) {
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    weeks.push(cells.slice(i, i + 7));
+  }
+  return weeks;
 }
 
 function corTipo(tipo) {
@@ -127,6 +139,9 @@ function iconeTipo(tipo) {
 }
 
 export default function CalendarioAcademico({ user, onBack, theme, modo }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
+  const { width: windowWidth } = useWindowDimensions();
+  const cellSize = Math.floor((windowWidth - CALENDAR_H_MARGIN * 2) / COLS_SEMANA);
   const podeEditar = modo === 'professor';
   const primary = theme?.primary || '#1A237E';
   const secondary = theme?.secondary || '#3949AB';
@@ -245,6 +260,7 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
   }, [lista]);
 
   const cells = useMemo(() => buildMonthCells(anoVer, mesVer), [anoVer, mesVer]);
+  const weeks = useMemo(() => chunkWeeks(cells), [cells]);
 
   const mudarMes = (delta) => {
     let m = mesVer + delta;
@@ -378,7 +394,7 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor={primary} />
 
-      <View style={[styles.header, { backgroundColor: primary }]}>
+      <View style={[styles.header, { backgroundColor: primary , paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.hdrBtn}>
           <MaterialCommunityIcons name="arrow-left" size={24} color="#FFF" />
         </TouchableOpacity>
@@ -441,16 +457,21 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
           <ActivityIndicator style={{ marginTop: 28 }} color={secondary} />
         ) : (
           <>
+            <View style={[styles.calendarioWrap, { width: cellSize * COLS_SEMANA }]}>
             <View style={styles.rowDias}>
               {DIAS_SEMANA.map((d) => (
-                <Text key={d} style={styles.diaSemLabel}>
+                <Text key={d} style={[styles.diaSemLabel, { width: cellSize }]}>
                   {d}
                 </Text>
               ))}
             </View>
             <View style={styles.grid}>
-              {cells.map((cell) => {
-                if (cell.empty) return <View key={cell.key} style={styles.celulaVazia} />;
+              {weeks.map((week, wi) => (
+                <View key={`week-${wi}`} style={styles.weekRow}>
+                  {week.map((cell) => {
+                if (cell.empty) {
+                  return <View key={cell.key} style={[styles.celulaVazia, { width: cellSize, height: cellSize }]} />;
+                }
                 const tem = porData[cell.dateStr]?.length || 0;
                 const marcado =
                   anoVer === hoje.getFullYear() &&
@@ -462,6 +483,7 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
                     key={cell.key}
                     style={[
                       styles.celula,
+                      { width: cellSize, height: cellSize },
                       marcado && { borderColor: secondary, borderWidth: 2, backgroundColor: `${secondary}10` },
                       tem > 0 && !marcado && { backgroundColor: '#FFFFFF', borderColor: `${secondary}33` },
                     ]}
@@ -482,7 +504,10 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
                     {tem > 3 ? <Text style={styles.maisEventos}>+{tem - 3}</Text> : null}
                   </TouchableOpacity>
                 );
-              })}
+                  })}
+                </View>
+              ))}
+            </View>
             </View>
 
             <View style={styles.proximosBox}>
@@ -587,13 +612,9 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
               )}
             </ScrollView>
             {podeEditar && turmasProfessor.length > 0 ? (
-              <TouchableOpacity style={[styles.btnPrim, { backgroundColor: secondary }]} onPress={() => modalDia && abrirNovoParaData(modalDia)}>
-                <Text style={styles.btnPrimTxt}>Lançar nesta data</Text>
-              </TouchableOpacity>
+              <AppButton title="Lançar nesta data" icon="calendar-plus" color={secondary} onPress={() => modalDia && abrirNovoParaData(modalDia)} style={{ marginTop: 10 }} />
             ) : null}
-            <TouchableOpacity style={styles.btnGhost} onPress={() => setModalDia(null)}>
-              <Text style={[styles.btnGhostTxt, { color: primary }]}>Fechar</Text>
-            </TouchableOpacity>
+            <AppButton title="Fechar" variant="ghost" color={primary} onPress={() => setModalDia(null)} fullWidth={false} style={{ alignSelf: 'center', marginTop: 4 }} />
           </View>
         </View>
       </Modal>
@@ -661,12 +682,8 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
               maxLength={5}
             />
 
-            <TouchableOpacity style={[styles.btnPrim, salvando ? { opacity: 0.6 } : {}, { backgroundColor: secondary }]} onPress={salvarNovo} disabled={salvando}>
-              {salvando ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnPrimTxt}>Salvar</Text>}
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.btnGhost} onPress={() => !salvando && setModalForm(false)}>
-              <Text style={[styles.btnGhostTxt, { color: primary }]}>Cancelar</Text>
-            </TouchableOpacity>
+            <AppButton title="Salvar" icon="content-save-outline" color={secondary} onPress={salvarNovo} loading={salvando} disabled={salvando} style={{ marginTop: 10 }} />
+            <AppButton title="Cancelar" variant="ghost" color={primary} onPress={() => !salvando && setModalForm(false)} fullWidth={false} style={{ alignSelf: 'center', marginTop: 4 }} />
           </ScrollView>
         </View>
       </Modal>
@@ -681,12 +698,9 @@ export default function CalendarioAcademico({ user, onBack, theme, modo }) {
   );
 }
 
-const CELL = `${100 / 7}%`;
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#F4F7FB' },
   header: {
-    paddingTop: 48,
     paddingBottom: 20,
     paddingHorizontal: 12,
     flexDirection: 'row',
@@ -739,40 +753,39 @@ const styles = StyleSheet.create({
 
   rowDias: {
     flexDirection: 'row',
-    marginHorizontal: 8,
+  },
+  calendarioWrap: {
+    alignSelf: 'center',
     marginTop: 12,
   },
   diaSemLabel: {
-    width: CELL,
     textAlign: 'center',
     fontSize: 11,
     fontWeight: '900',
     color: '#78909C',
     textTransform: 'uppercase',
+    marginBottom: 6,
   },
   grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginHorizontal: 10,
-    marginTop: 8,
     backgroundColor: '#FFF',
     borderRadius: 18,
-    padding: 6,
+    paddingVertical: 4,
     elevation: 2,
+    overflow: 'hidden',
   },
-  celulaVazia: { width: CELL, aspectRatio: 1, maxWidth: '14.28%' },
+  weekRow: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+  },
+  celulaVazia: {
+    backgroundColor: 'transparent',
+  },
   celula: {
-    width: CELL,
-    maxWidth: '14.28%',
-    aspectRatio: 1,
-    padding: 3,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#F0F2F5',
-    marginBottom: 4,
     alignItems: 'center',
     justifyContent: 'flex-start',
-    paddingTop: 6,
+    paddingTop: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#ECEFF1',
     backgroundColor: '#FFF',
   },
   numDia: { fontSize: 14, fontWeight: '900' },

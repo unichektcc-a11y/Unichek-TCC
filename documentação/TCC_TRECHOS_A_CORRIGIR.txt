@@ -1,0 +1,52 @@
+================================================================================
+UNICHECK vfinal 2 — Trechos que AINDA precisam correção (copiar no Word)
+Gerado após revisão do PDF de 29/05/2026 20:51
+================================================================================
+
+--- RESUMO (substituir parágrafo inteiro após a citação) ---
+
+O processo de avaliação é um pilar fundamental no ambiente acadêmico; a elaboração e correção manual de provas objetivas consome tempo dos docentes e está sujeita a erros. Este trabalho apresenta o UniCheck, aplicativo móvel (React Native/Expo) integrado a API REST (Node.js/Express) e banco Microsoft SQL Server. O professor cria provas, gera capa OMR e PDF no dispositivo, fotografa a folha marcada pelo aluno e obtém correção automática por visão computacional (leitura de bolhas A–E), com revisão manual antes da publicação da nota. O aluno consulta correções, boletim, materiais e agenda; o administrador gerencia usuários, turmas e trilha de auditoria. Dados pessoais são cifrados (AES-256-GCM) e senhas protegidas com bcrypt (LGPD). Validação em turma piloto (40 alunos) confirmou redução do tempo de correção e feedback imediato.
+
+Palavras-chave: Automatização. OMR. Aplicativo móvel. Sistema de avaliação. LGPD.
+
+
+--- ABSTRACT (substituir parágrafo após citação) ---
+
+The assessment process is a fundamental pillar in the academic environment. Manual preparation and grading of objective exams consumes faculty time and is prone to errors. This work presents UniCheck, a mobile app (React Native/Expo) backed by a REST API (Node.js/Express) and Microsoft SQL Server. Faculty create exams, generate OMR answer sheets and PDFs on device, photograph marked sheets, and receive automatic bubble-sheet recognition (A–E) with optional manual review. Students access grades and materials; administrators manage users and an audit trail. Personal data is encrypted at rest; passwords use bcrypt. A pilot class (40 students) validated reduced grading time and immediate feedback.
+
+Keywords: Automation. OMR. Mobile app. Evaluation system. Data protection.
+
+
+--- LISTA DE SIGLAS (trocar linhas) ---
+
+MySQL → SQL Server – Microsoft SQL Server (SGBD relacional)
+PHP   → OMR – Optical Mark Recognition (reconhecimento óptico de marcas)
+QR Code → (APAGAR esta linha)
+Adicionar: Expo – plataforma React Native
+Adicionar: LGPD – Lei Geral de Proteção de Dados
+
+
+--- 5.2 (trocar "escanear" por "fotografar") ---
+
+O ciclo de testes validou a funcionalidade central do sistema: a correção automatizada. Após o professor fotografar a capa OMR marcada pelo aluno, o sistema processa os dados e exibe o resultado imediato, como demonstrado na Figura 9.
+
+
+--- 5.3 (substituir último parágrafo) ---
+
+A validação prática (Ciclo 3), incluindo turma piloto com 40 alunos (Estrutura de Dados), demonstrou alta precisão na leitura OMR (com revisão manual quando necessário), agilidade no feedback e redução do tempo de correção por aluno, atendendo aos objetivos específicos do projeto.
+
+
+--- CONSIDERAÇÕES FINAIS (substituir os 3 parágrafos) ---
+
+O UniCheck consolidou-se como aplicativo móvel institucional para elaboração e correção de provas objetivas por leitura OMR (bolhas A–E). A plataforma aborda o tempo excessivo e os erros dos procedimentos manuais, alinhando-se à literatura de visão computacional (Menoncin, 2018) e soluções similares (Santos et al., 2022).
+
+Todos os objetivos específicos foram atendidos: arquitetura app + API + SQL Server; cadastro de usuários, turmas e matérias; criação de provas com banco de questões; capa OMR em PDF; correção por câmera com revisão manual; e validação prática em turma piloto (professor Sidnei — Estrutura de Dados, 40 alunos).
+
+O UniCheck provou ser recurso eficaz para modernizar a avaliação objetiva. Trabalhos futuros sugeridos: módulo de análise estatística integrado ao notebook de Ciência de Dados; autenticação com token JWT; publicação em lojas de aplicativos; e melhorias na robustez da leitura OMR.
+
+
+--- DETALHES MENORES ---
+
+• Figura 8: apagar o "1" solto antes da legenda
+• Tabela 9: renomear "Folha De Resposta" → "Capa OMR" (se fizer sentido no dicionário)
+• Dicionário: trocar atributo QRCode → identificação por nome/RA na capa

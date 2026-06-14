@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -14,6 +15,9 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import { lerJsonResposta } from '../../utils/fetchJson';
+import { useHardwareBack } from '../../hooks/useHardwareBack';
+import AppNavCard from '../../components/AppNavCard';
+import AppChipButton from '../../components/AppChipButton';
 import CriarProvaProfessor from './CriarProvaProfessor';
 import BancoQuestoesProfessor from './BancoQuestoesProfessor';
 import CorrigirProvaProfessor from './CorrigirProvaProfessor';
@@ -64,7 +68,28 @@ function saudacaoPorHora() {
   return 'Olá';
 }
 
+const ATALHOS_PROFESSOR = [
+  { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
+  { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
+  { k: 'trabalhos', label: 'Trabalhos', icon: 'file-document-edit-outline', cor: '#1565C0' },
+  { k: 'mediasTurmas', label: 'Médias', icon: 'school-outline', cor: '#00695C' },
+  { k: 'corrigirProva', label: 'Corrigir', icon: 'scan-helper', cor: '#00897B' },
+  { k: 'criarProva', label: 'Nova prova', icon: 'file-plus', cor: '#C62828' },
+  { k: 'bancoQuestoes', label: 'Banco', icon: 'database-plus', cor: '#6A1B9A' },
+];
+
+const MENU_PROFESSOR = [
+  { k: 'calendario', title: 'Calendário acadêmico', subtitle: 'Lançar provas, trabalhos e atividades por turma.', icon: 'calendar-month-outline', color: '#5C6BC0' },
+  { k: 'materiais', title: 'Materiais da turma', subtitle: 'Envie PDFs, Word, planilhas e outros arquivos para os alunos.', icon: 'folder-file-outline', color: '#F9A825' },
+  { k: 'mediasTurmas', title: 'Médias por turmas', subtitle: 'Notas por prova corrigida; conferir médias e ajustar manualmente.', icon: 'chart-box-outline', color: '#00695C' },
+  { k: 'trabalhos', title: 'Notas de trabalhos', subtitle: 'Lance trabalhos individuais com nome, aluno e nota para o boletim.', icon: 'file-document-edit-outline', color: '#1565C0' },
+  { k: 'corrigirProva', title: 'Corrigir prova', subtitle: 'Leitura de bolhas (OMR) e nota da questão 1.', icon: 'clipboard-check-outline', color: '#00897B' },
+  { k: 'criarProva', title: 'Elaborar prova', subtitle: 'Criar novas avaliações para suas turmas.', icon: 'file-plus-outline', color: '#C62828' },
+  { k: 'bancoQuestoes', title: 'Banco de questões', subtitle: 'Cadastre questões por matéria; entram no pool para provas aleatórias.', icon: 'database-edit-outline', color: '#6A1B9A' },
+];
+
 export default function HomeProfessor({ user, onLogout }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const blueTheme = {
     primary: '#1A237E',
     secondary: '#3949AB',
@@ -131,6 +156,17 @@ export default function HomeProfessor({ user, onLogout }) {
     animarPainel();
   }, [subtela, loading, animarPainel]);
 
+  const voltarHardware = useCallback(() => {
+    if (subtela !== 'home') {
+      setSubtela('home');
+      return true;
+    }
+    onLogout();
+    return true;
+  }, [subtela, onLogout]);
+
+  useHardwareBack(voltarHardware);
+
   if (subtela === 'criarProva') {
     return <CriarProvaProfessor user={user} onBack={() => setSubtela('home')} />;
   }
@@ -173,7 +209,7 @@ export default function HomeProfessor({ user, onLogout }) {
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
 
-      <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
+      <View style={[styles.header, { backgroundColor: blueTheme.primary , paddingTop: headerPadTop }]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.welcomeText}>
             {saudacaoPorHora()} — painel do docente
@@ -211,26 +247,14 @@ export default function HomeProfessor({ user, onLogout }) {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.atalhosRow}
         >
-          {[
-            { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
-            { k: 'materiais', label: 'Materiais', icon: 'folder-file-outline', cor: '#F9A825' },
-            { k: 'trabalhos', label: 'Trabalhos', icon: 'file-document-edit-outline', cor: '#1565C0' },
-            { k: 'mediasTurmas', label: 'Médias', icon: 'school-outline', cor: '#00695C' },
-            { k: 'corrigirProva', label: 'Corrigir', icon: 'scan-helper', cor: '#00897B' },
-            { k: 'criarProva', label: 'Nova prova', icon: 'file-plus', cor: '#C62828' },
-            { k: 'bancoQuestoes', label: 'Banco', icon: 'database-plus', cor: '#6A1B9A' },
-          ].map((a) => (
-            <TouchableOpacity
+          {ATALHOS_PROFESSOR.map((a) => (
+            <AppChipButton
               key={a.k}
-              style={[styles.atalhoChip, { borderColor: `${a.cor}55` }]}
+              label={a.label}
+              icon={a.icon}
+              color={a.cor}
               onPress={() => setSubtela(a.k)}
-              activeOpacity={0.88}
-            >
-              <View style={[styles.atalhoIconBg, { backgroundColor: `${a.cor}18` }]}>
-                <MaterialCommunityIcons name={a.icon} size={22} color={a.cor} />
-              </View>
-              <Text style={styles.atalhoChipTxt}>{a.label}</Text>
-            </TouchableOpacity>
+            />
           ))}
         </ScrollView>
 
@@ -333,86 +357,16 @@ export default function HomeProfessor({ user, onLogout }) {
 
         <Text style={[styles.sectionTitle, { marginTop: 10 }]}>Gestão Acadêmica</Text>
 
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('calendario')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="calendar-month-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Calendário acadêmico</Text>
-            <Text style={styles.cardSubtitle}>Lançar provas, trabalhos e atividades por turma.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('materiais')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="folder-file-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Materiais da turma</Text>
-            <Text style={styles.cardSubtitle}>Envie PDFs, Word, planilhas e outros arquivos para os alunos.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('mediasTurmas')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="chart-box-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Médias por turmas</Text>
-            <Text style={styles.cardSubtitle}>
-              Notas (0–10) por prova já corrigida por foto; conferir médias e ajustar manualmente quando fizer falta.
-            </Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('trabalhos')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="file-document-edit-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Notas de trabalhos</Text>
-            <Text style={styles.cardSubtitle}>
-              Lance trabalhos individuais com nome, aluno e nota para aparecer no boletim.
-            </Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('corrigirProva')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="clipboard-check-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Corrigir Prova</Text>
-            <Text style={styles.cardSubtitle}>Teste de leitura de bolhas (OMR) e nota da questão 1.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('criarProva')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="file-plus-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Elaborar Prova</Text>
-            <Text style={styles.cardSubtitle}>Criar novas avaliações para suas turmas.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('bancoQuestoes')}>
-          <View style={[styles.iconBox, { backgroundColor: blueTheme.background }]}>
-            <MaterialCommunityIcons name="database-edit-outline" size={32} color={blueTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Banco de Questões</Text>
-            <Text style={styles.cardSubtitle}>Cadastre questões por matéria; elas entram no pool para provas aleatórias.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
+        {MENU_PROFESSOR.map((item) => (
+          <AppNavCard
+            key={item.k}
+            title={item.title}
+            subtitle={item.subtitle}
+            icon={item.icon}
+            color={item.color}
+            onPress={() => setSubtela(item.k)}
+          />
+        ))}
       </ScrollView>
     </View>
   );
@@ -421,7 +375,6 @@ export default function HomeProfessor({ user, onLogout }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F9F9F9' },
   header: {
-    paddingTop: 50,
     paddingBottom: 30,
     paddingHorizontal: 25,
     borderBottomLeftRadius: 30,

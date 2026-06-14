@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -12,12 +13,70 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+import AppNavCard from '../../components/AppNavCard';
+import AppChipButton from '../../components/AppChipButton';
+import AppButton from '../../components/AppButton';
 
 const crimson = '#9A1F1F';
 const crimsonLight = '#C62828';
 const bg = '#F5F8FA';
 
+const FERRAMENTAS = [
+  {
+    navegar: 'GRAFICOS_ADMIN',
+    title: 'Indicadores e gráficos',
+    subtitle: 'Pizza, torre, linha e barras — usuários, provas, notas OMR e auditoria.',
+    icon: 'chart-box-outline',
+    color: '#6A1B9A',
+    featured: true,
+  },
+  {
+    navegar: 'GERENCIAR_AUDITORIA',
+    title: 'Auditoria e rastreabilidade',
+    subtitle: 'Histórico de cadastros, alterações, logins e publicações no app.',
+    icon: 'shield-search',
+    color: '#5C6BC0',
+  },
+  {
+    navegar: 'GERENCIAR_USER',
+    title: 'Gestão de usuários',
+    subtitle: 'Cadastro completo da comunidade UniCheck.',
+    icon: 'account-supervisor',
+    color: '#1A4371',
+  },
+  {
+    navegar: 'GERENCIAR_TURMAS',
+    title: 'Gestão de cursos',
+    subtitle: 'Organização por curso e período letivo.',
+    icon: 'google-classroom',
+    color: crimsonLight,
+  },
+  {
+    navegar: 'GERENCIAR_MATERIAS',
+    title: 'Gestão de matérias',
+    subtitle: 'Disciplinas do catálogo usadas nas grades curriculares.',
+    icon: 'library-shelves',
+    color: '#2E7D32',
+  },
+  {
+    navegar: 'GERENCIAR_GRADE_CURRICULAR',
+    title: 'Grade curricular',
+    subtitle: 'Montar grades, filtrar criadas e organizar conteúdos.',
+    icon: 'table-account',
+    color: '#00897B',
+  },
+  {
+    navegar: 'GERENCIAR_SOLICITACOES',
+    title: 'Solicitações pendentes',
+    subtitle: 'Aprovar acessos e redefinições solicitadas pelos usuários.',
+    icon: 'inbox-multiple-outline',
+    color: '#F57C00',
+    badgeKey: 'solicitacoes',
+  },
+];
+
 const ATALHOS = [
+  { navegar: 'GRAFICOS_ADMIN', label: 'Gráficos', sub: 'Indicadores e BI', icon: 'chart-box-outline', cor: '#6A1B9A' },
   { navegar: 'GERENCIAR_USER', label: 'Usuários', sub: 'Cadastro e perfis', icon: 'account-group', cor: '#1A4371' },
   { navegar: 'GERENCIAR_TURMAS', label: 'Cursos', sub: 'Semestres e períodos', icon: 'school', cor: crimsonLight },
   { navegar: 'GERENCIAR_MATERIAS', label: 'Matérias', sub: 'Grades e vínculos', icon: 'book-open-page-variant', cor: '#2E7D32' },
@@ -30,6 +89,7 @@ const STATS_EXTRA = [
   { key: 'total_provas', label: 'Provas', icon: 'file-document-multiple-outline', cor: '#C62828' },
   { key: 'total_materiais_turma', label: 'Materiais', icon: 'folder-file-outline', cor: '#00897B' },
   { key: 'total_correcoes_omr', label: 'Correções OMR', icon: 'scan-helper', cor: '#6A1B9A' },
+  { key: 'usuarios_inativos', label: 'Inativos', icon: 'account-off-outline', cor: '#78909C' },
 ];
 
 function iconeEvento(cat) {
@@ -46,6 +106,7 @@ function iconeEvento(cat) {
 }
 
 export default function DashboardAdmin({ nome, onVoltar, onNavigate }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [resumo, setResumo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,7 +145,7 @@ export default function DashboardAdmin({ nome, onVoltar, onNavigate }) {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={crimson} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.greeting}>Painel institucional</Text>
           <Text style={styles.userName}>{nome?.trim() || 'Administrador'}</Text>
@@ -133,10 +194,14 @@ export default function DashboardAdmin({ nome, onVoltar, onNavigate }) {
                     : 'Nenhuma fila urgente no momento.'}
                 </Text>
                 {totalPendentes > 0 ? (
-                  <TouchableOpacity style={styles.heroBtn} onPress={() => onNavigate('GERENCIAR_SOLICITACOES')}>
-                    <Text style={styles.heroBtnTxt}>Resolver agora</Text>
-                    <MaterialCommunityIcons name="arrow-right" size={16} color="#FFF" />
-                  </TouchableOpacity>
+                  <AppButton
+                    title="Resolver agora"
+                    iconRight="arrow-right"
+                    color={crimsonLight}
+                    onPress={() => onNavigate('GERENCIAR_SOLICITACOES')}
+                    size="sm"
+                    style={{ marginTop: 10, alignSelf: 'flex-start' }}
+                  />
                 ) : null}
               </View>
             </View>
@@ -194,6 +259,23 @@ export default function DashboardAdmin({ nome, onVoltar, onNavigate }) {
               </View>
             </View>
 
+            <TouchableOpacity
+              style={styles.graficosBanner}
+              onPress={() => onNavigate('GRAFICOS_ADMIN')}
+              activeOpacity={0.9}
+            >
+              <View style={styles.graficosBannerLeft}>
+                <MaterialCommunityIcons name="chart-box-outline" size={36} color="#6A1B9A" />
+                <View style={{ marginLeft: 14, flex: 1 }}>
+                  <Text style={styles.graficosBannerTit}>Indicadores e gráficos</Text>
+                  <Text style={styles.graficosBannerSub}>
+                    Notas, turmas, provas, correções OMR, banco de questões e auditoria
+                  </Text>
+                </View>
+              </View>
+              <MaterialCommunityIcons name="chevron-right" size={26} color="#999" />
+            </TouchableOpacity>
+
             <TouchableOpacity style={styles.auditBanner} onPress={() => onNavigate('GERENCIAR_AUDITORIA')} activeOpacity={0.9}>
               <View style={styles.auditBannerLeft}>
                 <MaterialCommunityIcons name="shield-search" size={32} color="#5C6BC0" />
@@ -240,104 +322,31 @@ export default function DashboardAdmin({ nome, onVoltar, onNavigate }) {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipsRow}
         >
-          {ATALHOS.map((a) => {
-            const badge =
-              a.navegar === 'GERENCIAR_SOLICITACOES' && totalPendentes > 0 ? totalPendentes : null;
-            return (
-              <TouchableOpacity
-                key={a.navegar}
-                style={[styles.chip, { borderColor: `${a.cor}66` }]}
-                onPress={() => onNavigate(a.navegar)}
-                activeOpacity={0.88}
-              >
-                {badge ? (
-                  <View style={styles.chipBadge}>
-                    <Text style={styles.chipBadgeTxt}>{badge}</Text>
-                  </View>
-                ) : null}
-                <View style={[styles.chipIcon, { backgroundColor: `${a.cor}22` }]}>
-                  <MaterialCommunityIcons name={a.icon} size={22} color={a.cor} />
-                </View>
-                <Text style={[styles.chipTit, { color: crimson }]}>{a.label}</Text>
-                <Text style={styles.chipSub}>{a.sub}</Text>
-              </TouchableOpacity>
-            );
-          })}
+          {ATALHOS.map((a) => (
+            <AppChipButton
+              key={a.navegar}
+              label={a.label}
+              icon={a.icon}
+              color={a.cor}
+              onPress={() => onNavigate(a.navegar)}
+            />
+          ))}
         </ScrollView>
 
         <Text style={[styles.sectionTit, { marginTop: 6 }]}>Ferramentas</Text>
 
-        <TouchableOpacity style={styles.card} onPress={() => onNavigate('GERENCIAR_AUDITORIA')} activeOpacity={0.9}>
-          <View style={[styles.iconBox, { backgroundColor: '#5C6BC0' }]}>
-            <MaterialCommunityIcons name="shield-search" size={28} color="#FFF" />
-          </View>
-          <View style={styles.cardTextWrap}>
-            <Text style={styles.cardText}>Auditoria e rastreabilidade</Text>
-            <Text style={styles.cardSub}>Histórico de cadastros, alterações, logins e publicações no app.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={26} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => onNavigate('GERENCIAR_USER')} activeOpacity={0.9}>
-          <View style={[styles.iconBox, { backgroundColor: '#1A4371' }]}>
-            <MaterialCommunityIcons name="account-supervisor" size={30} color="#FFF" />
-          </View>
-          <View style={styles.cardTextWrap}>
-            <Text style={styles.cardText}>Gestão de usuários</Text>
-            <Text style={styles.cardSub}>Cadastro completo da comunidade UniCheck.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={26} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => onNavigate('GERENCIAR_TURMAS')} activeOpacity={0.9}>
-          <View style={[styles.iconBox, { backgroundColor: crimsonLight }]}>
-            <MaterialCommunityIcons name="google-classroom" size={28} color="#FFF" />
-          </View>
-          <View style={styles.cardTextWrap}>
-            <Text style={styles.cardText}>Gestão de cursos</Text>
-            <Text style={styles.cardSub}>Organização por curso e período letivo.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={26} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => onNavigate('GERENCIAR_MATERIAS')} activeOpacity={0.9}>
-          <View style={[styles.iconBox, { backgroundColor: '#2E7D32' }]}>
-            <MaterialCommunityIcons name="library-shelves" size={28} color="#FFF" />
-          </View>
-          <View style={styles.cardTextWrap}>
-            <Text style={styles.cardText}>Gestão de matérias</Text>
-            <Text style={styles.cardSub}>Disciplinas do catálogo usadas nas grades curriculares.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={26} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => onNavigate('GERENCIAR_GRADE_CURRICULAR')} activeOpacity={0.9}>
-          <View style={[styles.iconBox, { backgroundColor: '#00897B' }]}>
-            <MaterialCommunityIcons name="table-account" size={28} color="#FFF" />
-          </View>
-          <View style={styles.cardTextWrap}>
-            <Text style={styles.cardText}>Grade curricular</Text>
-            <Text style={styles.cardSub}>Montar grades, filtrar criadas e organizar conteúdos.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={26} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => onNavigate('GERENCIAR_SOLICITACOES')} activeOpacity={0.9}>
-          <View style={[styles.iconBox, { backgroundColor: '#F57C00' }]}>
-            <MaterialCommunityIcons name="inbox-multiple-outline" size={28} color="#FFF" />
-          </View>
-          <View style={styles.cardTextWrap}>
-            <Text style={styles.cardText}>Solicitações pendentes</Text>
-            <Text style={styles.cardSub}>Aprovar acessos e redefinições solicitadas pelos usuários.</Text>
-          </View>
-          {totalPendentes > 0 ? (
-            <View style={styles.cardBadge}>
-              <Text style={styles.cardBadgeTxt}>{totalPendentes}</Text>
-            </View>
-          ) : (
-            <MaterialCommunityIcons name="chevron-right" size={26} color="#CCC" />
-          )}
-        </TouchableOpacity>
+        {FERRAMENTAS.map((f) => (
+          <AppNavCard
+            key={f.navegar}
+            title={f.title}
+            subtitle={f.subtitle}
+            icon={f.icon}
+            color={f.color}
+            featured={!!f.featured}
+            badge={f.badgeKey === 'solicitacoes' ? totalPendentes : null}
+            onPress={() => onNavigate(f.navegar)}
+          />
+        ))}
       </ScrollView>
     </View>
   );
@@ -347,7 +356,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: bg },
   header: {
     backgroundColor: crimson,
-    paddingTop: Platform.OS === 'android' ? 48 : 56,
     paddingBottom: 28,
     paddingHorizontal: 22,
     flexDirection: 'row',
@@ -474,6 +482,20 @@ const styles = StyleSheet.create({
   auditBannerTit: { fontSize: 15, fontWeight: '800', color: '#283593' },
   auditBannerSub: { fontSize: 12, color: '#5C6BC0', marginTop: 4, lineHeight: 17 },
 
+  graficosBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3E5F5',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#CE93D8',
+  },
+  graficosBannerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
+  graficosBannerTit: { fontSize: 16, fontWeight: '800', color: '#4A148C' },
+  graficosBannerSub: { fontSize: 12, color: '#7B1FA2', marginTop: 4, lineHeight: 17 },
+
   evLinha: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -538,4 +560,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   cardBadgeTxt: { color: '#FFF', fontWeight: '800', fontSize: 13 },
+
+  cardGraficos: {
+    backgroundColor: '#6A1B9A',
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    overflow: 'hidden',
+    elevation: 5,
+    shadowColor: '#4A148C',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+  },
+  cardGraficosDecor: {
+    position: 'absolute',
+    right: 48,
+    top: 12,
+    flexDirection: 'row',
+    opacity: 0.9,
+  },
+  iconBoxGraficos: { backgroundColor: 'rgba(255,255,255,0.22)' },
+  cardTextGraficos: { fontSize: 17, fontWeight: 'bold', color: '#FFF' },
+  cardSubGraficos: { fontSize: 12, color: 'rgba(255,255,255,0.82)', marginTop: 4, lineHeight: 17 },
 });

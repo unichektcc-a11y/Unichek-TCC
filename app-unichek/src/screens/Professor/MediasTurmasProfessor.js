@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -14,6 +15,9 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
+
+const PROFESSOR_COLOR = '#1A237E';
 
 function numId(v) {
   const n = Number(v);
@@ -35,6 +39,7 @@ function parseNotaDigitada(txt) {
 }
 
 export default function MediasTurmasProfessor({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const blueTheme = { primary: '#1A237E', secondary: '#3949AB', pale: '#E8EAF6' };
   const pid = numId(user?.id);
 
@@ -159,7 +164,7 @@ export default function MediasTurmasProfessor({ user, onBack }) {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
-      <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
+      <View style={[styles.header, { backgroundColor: blueTheme.primary , paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
@@ -285,16 +290,8 @@ export default function MediasTurmasProfessor({ user, onBack }) {
               A nota «confiável» exibida ao aluno será alinhada a este valor junto com a alteração principal.
             </Text>
             <View style={styles.modalBts}>
-              <TouchableOpacity style={styles.modalBtnGhost} onPress={fecharModal} disabled={salvando}>
-                <Text style={styles.modalBtnGhostTxt}>Cancelar</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtnPri, { marginLeft: 12 }, salvando && { opacity: 0.6 }]}
-                onPress={salvarNota}
-                disabled={salvando}
-              >
-                {salvando ? <ActivityIndicator color="#FFF" /> : <Text style={styles.modalBtnPriTxt}>Salvar</Text>}
-              </TouchableOpacity>
+              <AppButton title="Cancelar" variant="ghost" color={PROFESSOR_COLOR} onPress={fecharModal} disabled={salvando} fullWidth={false} style={{ flex: 1 }} />
+              <AppButton title="Salvar" icon="content-save-outline" color={PROFESSOR_COLOR} onPress={salvarNota} loading={salvando} disabled={salvando} style={{ flex: 1, marginLeft: 12 }} />
             </View>
           </View>
         </View>

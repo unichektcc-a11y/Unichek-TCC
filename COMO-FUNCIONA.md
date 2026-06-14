@@ -1,7 +1,7 @@
 # UniCheck — Documentação técnica para estudo (TCC)
 
 **Sistema de gestão acadêmica e correção automática de provas objetivas (OMR)**  
-Versão do documento: maio/2026 · Stack: React Native (Expo) + Node.js (Express) + Microsoft SQL Server
+Versão do documento: junho/2026 · Stack: React Native (Expo) + Node.js (Express) + Microsoft SQL Server
 
 ---
 
@@ -13,10 +13,10 @@ Versão do documento: maio/2026 · Stack: React Native (Expo) + Node.js (Express
 4. [Modelo de dados (banco SQL Server)](#4-modelo-de-dados-banco-sql-server)
 5. [Perfis de usuário e fluxos principais](#5-perfis-de-usuário-e-fluxos-principais)
 6. [API REST — visão geral](#6-api-rest--visão-geral)
-7. [Autenticação, senhas e LGPD](#7-autenticação-senhas-e-lgpd)
+7. [Autenticação, senhas, inativação e LGPD](#7-autenticação-senhas-inativação-e-lgpd)
 8. [Criptografia de dados pessoais (PII)](#8-criptografia-de-dados-pessoais-pii)
 9. [Fuso horário e datas](#9-fuso-horário-e-datas)
-10. [Painel administrador e auditoria](#10-painel-administrador-e-auditoria)
+10. [Painel administrador, gráficos, relatórios e auditoria](#10-painel-administrador-gráficos-relatórios-e-auditoria)
 11. [Turmas, matérias e grade curricular](#11-turmas-matérias-e-grade-curricular)
 12. [Provas, capa OMR e PDF](#12-provas-capa-omr-e-pdf)
 13. [Correção OMR (Optical Mark Recognition)](#13-correção-omr-optical-mark-recognition)
@@ -40,7 +40,9 @@ O **UniCheck** é uma solução voltada ao ambiente acadêmico (ex.: Fatec) que 
 - **Geração de folha de respostas (capa OMR)** para leitura automática por foto;
 - **Correção automática** comparando marcações do aluno com o gabarito;
 - **Publicação de notas** e revisão para o aluno (com PDF e figuras);
-- **Trilha de auditoria** das ações do administrador.
+- **Trilha de auditoria** das ações do administrador;
+- **Indicadores e gráficos** (pizza, torre, linha, barras) e **relatórios PDF** filtrados por período;
+- **Inativação de usuários** (soft delete) com reativação controlada pelo administrador.
 
 Do ponto de vista do TCC, o sistema exemplifica uma arquitetura **cliente-servidor** com processamento de imagem no backend, persistência relacional e preocupações de **privacidade** (criptografia de PII) e **rastreabilidade** (logs de admin).
 
@@ -93,8 +95,9 @@ UniCheck/
 │   ├── src/
 │   │   ├── config/api.js # URL base da API (IP da máquina do servidor)
 │   │   ├── screens/      # Telas por perfil (Admin, Professor, Aluno, Home)
-│   │   ├── components/   # Error boundary, preview OMR, etc.
-│   │   └── utils/        # fetchJson, imagem de questão
+│   │   ├── components/   # AppButton, AdminGraficos, Error boundary, preview OMR
+│   │   ├── hooks/        # useHardwareBack, useEdgeToEdgeScreen
+│   │   └── utils/        # fetchJson, relatorioAdminHtml, nomeArquivoPdf
 │   └── package.json
 ├── api-unichek/          # Backend
 │   ├── index.js          # Entry → src/index.js
@@ -107,7 +110,7 @@ UniCheck/
 │   └── src/
 │       ├── index.js      # Rotas professor, aluno, login
 │       ├── routes/adminRoutes.js
-│       ├── services/     # admin, audit, email, crypto, PII
+│       ├── services/     # admin, audit, analytics, relatorio, email, crypto, PII
 │       └── lib/          # omrDemo, capaProvaHtml, dateTimeBr
 ├── setup_banco.sql       # Schema inicial exportado
 ├── COMO-FUNCIONA.md      # Este documento
@@ -122,7 +125,7 @@ UniCheck/
 
 | Tabela | Descrição | Relacionamentos principais |
 |--------|-----------|----------------------------|
-| `Usuarios` | Alunos, professores, admins | `id_turma` (aluno), RA único |
+| `Usuarios` | Alunos, professores, admins | `id_turma` (aluno), RA + tipo; **`ativo`** (1 = ativo, 0 = inativo) |
 | `Turmas` | Turmas/semestres (`nome_turma`, `periodo`) | — |
 | `Materias` | Disciplinas | — |
 | `Professor_Turmas` | N:N professor ↔ turma | — |
@@ -169,9 +172,11 @@ erDiagram
 ### 5.1 Administrador
 
 1. Login (`POST /login`, `tipo: admin`);
-2. Dashboard com contadores (`GET /admin/dashboard-resumo`);
-3. Gerencia usuários, turmas, matérias, grade, solicitações;
-4. Consulta auditoria (`GET /admin/auditoria`).
+2. Dashboard com contadores (`GET /admin/dashboard-resumo`), incluindo **usuários inativos**;
+3. Gerencia usuários (**inativar** / **reativar** / excluir permanentemente), turmas, matérias, grade, solicitações;
+4. **Indicadores e gráficos** (`GET /admin/dashboard-graficos`) — comunidade, provas, notas OMR, banco, auditoria;
+5. **Relatório PDF** (`GET /admin/relatorio`) — escopo geral ou por área, filtro por dia/mês/ano/intervalo;
+6. Consulta auditoria (`GET /admin/auditoria-logs`).
 
 ### 5.2 Professor
 
@@ -212,7 +217,7 @@ sequenceDiagram
 | Prefixo | Exemplos | Perfil |
 |---------|----------|--------|
 | `/login`, `/auth/*` | Login, troca de senha | Todos |
-| `/admin/*` | Usuários, turmas, auditoria | Admin |
+| `/admin/*` | Usuários, turmas, gráficos, relatório, auditoria | Admin |
 | `/professor/:pid/*` | Provas, OMR, materiais | Professor |
 | `/aluno/:aid/*` | Correções, boletim | Aluno |
 | `/solicitar-acesso` | Cadastro pendente | Público |
@@ -222,37 +227,68 @@ O arquivo `index.js` concentra rotas de professor/aluno; `adminRoutes.js` regist
 
 ---
 
-## 7. Autenticação, senhas e LGPD
+## 7. Autenticação, senhas, inativação e LGPD
 
 ### 7.1 Fluxo de login
 
 ```javascript
-// api-unichek/index.js — simplificado
+// api-unichek/src/index.js — simplificado
 async function autenticarUsuarioPorRa(pool, ra, senha, tipo) {
     const result = await pool.request()
         .input('ra', sql.VarChar, ra)
         .input('tipo', sql.VarChar, tipo)
-        .query(`SELECT id, nome, ra, email, tipo, senha, ... FROM Usuarios
+        .query(`SELECT id, nome, ra, email, tipo, senha, ativo, ... FROM Usuarios
                 WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)`);
-    if (!result.recordset.length) return null;
+    if (!result.recordset.length) return { status: 'invalido' };
     const row = result.recordset[0];
     const ok = await dp.verificarSenha(senha, row.senha);
-    if (!ok) return null;
+    if (!ok) return { status: 'invalido' };
+    if (row.ativo === 0) return { status: 'inativo' };
     // Migra senha legada em texto para bcrypt no primeiro login
     const novoHash = await dp.hashSenhaSeNecessario(senha, row.senha);
     if (novoHash) { /* UPDATE senha */ }
-    return row;
+    return { status: 'ok', row };
 }
 ```
 
-### 7.2 Armazenamento de senha
+**Resposta quando a conta está inativa** (`codigo: usuario_inativo`):
+
+```json
+{
+  "success": false,
+  "codigo": "usuario_inativo",
+  "message": "Sua conta está inativa. Na tela inicial, use \"Solicitar acesso\" para pedir reativação ao administrador."
+}
+```
+
+### 7.2 Inativação e reativação de usuários (junho/2026)
+
+| Ação | Rota | Comportamento |
+|------|------|---------------|
+| Inativar | `POST /admin/usuarios/:id/inativar` | `ativo = 0`; usuário não faz login |
+| Reativar | `POST /admin/usuarios/:id/reativar` | `ativo = 1`; senha volta para `1234` + troca obrigatória |
+| Excluir | `DELETE /admin/usuarios/:id` | Só permitido se **já inativo**; remove dependências e registro |
+| Cadastro com RA existente inativo | `POST /admin/usuarios` | **Reativa** o cadastro antigo em vez de duplicar |
+
+Coluna SQL: `Usuarios.ativo BIT NOT NULL DEFAULT 1` — migração `npm run migrate-usuario-ativo`.
+
+```mermaid
+flowchart LR
+    A[Usuário ativo] -->|Inativar| B[ativo = 0]
+    B -->|Login| C[App avisa: Solicitar acesso]
+    B -->|Admin reativar| D[ativo = 1, senha 1234]
+    B -->|Admin cadastra mesmo RA| D
+    B -->|Excluir permanente| E[DELETE]
+```
+
+### 7.3 Armazenamento de senha
 
 - **Algoritmo:** bcrypt, 12 rounds (`passwordService.js`);
 - **Prefixo no banco:** `$2a$`, `$2b$` ou `$2y$`;
 - **Senha inicial** (cadastro admin): `1234` + flag `precisa_alterar_senha = 1`;
 - **Compatibilidade:** senhas antigas em texto puro ainda validam uma vez e são regravadas com hash.
 
-### 7.3 Requisitos da senha escolhida pelo usuário
+### 7.4 Requisitos da senha escolhida pelo usuário
 
 | Regra | Implementação |
 |-------|----------------|
@@ -264,7 +300,7 @@ Rotas que exigem requisitos: `POST /auth/definir-nova-senha-obrigatoria`, senha 
 
 `GET /auth/requisitos-senha` retorna a mensagem para exibir no app.
 
-### 7.4 Edição de usuário sem corromper a senha
+### 7.5 Edição de usuário sem corromper a senha
 
 Problema corrigido: um único `UPDATE` com `ISNULL(@senha, senha)` podia falhar se o driver enviasse string vazia.
 
@@ -371,9 +407,23 @@ function formatarDataHoraBr(val) {
 
 ---
 
-## 10. Painel administrador e auditoria
+## 10. Painel administrador, gráficos, relatórios e auditoria
 
-### 10.1 Tabela `Audit_Log`
+### 10.1 Indicadores e gráficos (`GraficosAdmin.js`)
+
+- **Rota:** `GET /admin/dashboard-graficos` → `adminAnalyticsService.js`;
+- **Tipos:** pizza/rosca (SVG via `react-native-svg`), torre, linha, barras horizontais;
+- **KPIs:** média geral OMR, correções, questões no banco, **usuários inativos**;
+- Contagens de usuários consideram apenas `ativo = 1`.
+
+### 10.2 Relatório PDF administrativo
+
+- **Rota:** `GET /admin/relatorio?escopo=&periodo=&...`;
+- **Escopos:** geral, usuarios, provas, notas, agenda, auditoria, conteudo;
+- **Períodos:** todo histórico, hoje, dia, mês, ano, intervalo customizado;
+- App monta HTML (`relatorioAdminHtml.js`) e exporta com `expo-print` + `expo-sharing`.
+
+### 10.3 Tabela `Audit_Log`
 
 | Coluna | Significado |
 |--------|-------------|
@@ -384,7 +434,7 @@ function formatarDataHoraBr(val) {
 | `nome_executor` | Quem executou (do request ou fallback) |
 | `dt_evento` | Data/hora do evento |
 
-### 10.2 Registro de evento
+### 10.4 Registro de evento
 
 ```javascript
 // api-unichek/auditService.js
@@ -400,9 +450,9 @@ async function registrarAuditoria(pool, opts) {
 
 Falha na auditoria **não derruba** a operação principal (try/catch com log).
 
-### 10.3 Operações auditadas (lista principal)
+### 10.5 Operações auditadas (lista principal)
 
-- CRUD de usuários;
+- CRUD de usuários (**inativação**, **reativação**, exclusão);
 - Aprovação/rejeição de solicitação de acesso;
 - Redefinição de senha pelo admin;
 - CRUD de matérias e turmas (incl. grupo de semestres);
@@ -438,7 +488,22 @@ Aluno tem **um** `id_turma` em `Usuarios`. O elenco do curso inteiro atualiza al
 
 ## 12. Provas, capa OMR e PDF
 
-### 12.4 Data da prova (maio/2026)
+### 12.1 Nomes de arquivo PDF (junho/2026)
+
+Utilitário `nomeArquivoPdf.js`:
+
+| Documento | Padrão |
+|-----------|--------|
+| Prova | `{titulo}.pdf` |
+| Gabarito aluno | `Gabarito {titulo} - {nomeAluno}.pdf` |
+| Relatório admin | `Relatorio UniCheck {escopo} {periodo}.pdf` |
+
+### 12.2 Capa da prova
+
+- Inclui **nome da turma**, matéria, data, professor e título;
+- Logo em Base64 no HTML.
+
+### 12.3 Data da prova
 
 - Campo **`data_prova`** na criação da prova (API: `AAAA-MM-DD`)
 - App: máscara **DD-MM-AAAA** com hífens automáticos + seletor de calendário (`DateTimePicker`)
@@ -447,7 +512,7 @@ Aluno tem **um** `id_turma` em `Usuarios`. O elenco do curso inteiro atualiza al
 
 ---
 
-### 12.5 Ciclo de vida da prova (diagrama)
+### 12.4 Ciclo de vida da prova (diagrama)
 
 ```mermaid
 flowchart TD
@@ -459,14 +524,14 @@ flowchart TD
     F --> G[Aluno vê revisão/PDF]
 ```
 
-### 12.6 Capa OMR (`capaProvaHtml.js`)
+### 12.5 Capa OMR (`capaProvaHtml.js`)
 
 - Campos: matéria, data, nome do professor, título;
 - Grade de bolhas A–E × N questões;
 - Versão professor: `?versao=professor` preenche gabarito nas bolhas;
 - Logo embutido em Base64 no HTML.
 
-### 12.7 PDF no dispositivo
+### 12.6 PDF no dispositivo
 
 A API devolve **HTML completo** (`text/html`), não PDF binário:
 
@@ -521,6 +586,8 @@ Regra de negócio: correção só pode ser **substituída** no mesmo dia civil (
 ## 14. Banco de questões e materiais
 
 - **`Questoes_Banco`:** questões reutilizáveis por matéria e professor criador;
+- **Imagens no enunciado:** colunas `imagem`, `imagem_altura` (migração `migrate-questoes-imagem`);
+- Montagem de prova: modo manual, **seleção do banco** ou sorteio;
 - Importação/seeds: `seed-questoes-banco-enem.js`, ENEM;
 - **`Turma_Materiais`:** upload Base64 (PDF, Office, imagens) vinculado à turma e matéria.
 
@@ -563,11 +630,27 @@ export async function getApiUrl() {
 
 | Perfil | Telas principais |
 |--------|------------------|
-| Admin | `DashboardAdmin`, `GerenciarUsuarios`, `GerenciarTurmas`, `GerenciarMaterias`, `GerenciarGradeCurricular`, `GerenciarSolicitacoes`, `LogsAuditoriaAdmin` |
+| Admin | `DashboardAdmin`, `GraficosAdmin`, `GerenciarUsuarios`, `GerenciarTurmas`, `GerenciarMaterias`, `GerenciarGradeCurricular`, `GerenciarSolicitacoes`, `LogsAuditoriaAdmin` |
 | Professor | `HomeProfessor`, `CriarProvaProfessor`, `CorrigirProvaProfessor`, `BancoQuestoesProfessor`, `MediasTurmasProfessor`, ... |
 | Aluno | `HomeAluno`, `CorrecoesProvaAluno`, `BoletimAluno`, `MateriaisAluno`, ... |
 
-### 16.5 Login e sessão (maio/2026)
+### 16.4 Componentes de UI compartilhados (junho/2026)
+
+| Componente | Função |
+|------------|--------|
+| `AppButton` | Botão primário, outline, ghost, danger, link |
+| `AppNavCard` | Card de navegação nos menus (variante `featured` para destaque) |
+| `AppChipButton` | Atalhos horizontais compactos |
+| `AdminGraficos.js` | Painéis, pizza SVG, torre, linha, barras, KPIs |
+| `theme/appButtons.js` | Estilos compartilhados (radius, sombras leves) |
+
+### 16.5 Layout edge-to-edge e botão voltar Android
+
+- **`useEdgeToEdgeScreen`:** preenche a status bar com a cor do header em todas as telas;
+- **`App.js`:** `SafeAreaView` com `edges={['left','right','bottom']}` — topo controlado por tela;
+- **`useHardwareBack`:** botão voltar do Android navega dentro do app (pilha de telas/modais) antes de sair.
+
+### 16.6 Login e sessão
 
 | Recurso | Implementação |
 |---------|----------------|
@@ -576,7 +659,7 @@ export async function getApiUrl() {
 | Sair da conta | `Alert.alert` de confirmação antes do logout |
 | Componentes | `src/components/LoginCamposAcesso.js`, `src/utils/savedLogin.js` |
 
-### 16.6 Tratamento de erros
+### 16.7 Tratamento de erros
 
 `AppErrorBoundary` captura exceções React e evita fechamento abrupto do app.
 
@@ -609,6 +692,8 @@ Código armazenado criptografado (`criptografarCodigoRecuperacao`).
 | `npm run migrate-auditoria` | Cria `Audit_Log` |
 | `npm run migrate-correcoes-criado-em` | Coluna `criado_em` em correções |
 | `npm run migrate-provas-data-prova` | Coluna `data_prova` em Provas |
+| `npm run migrate-usuario-ativo` | Coluna `ativo` em Usuarios |
+| `npm run migrate-questoes-imagem` | Imagens em questões do banco/prova |
 | `npm run seed:turma-sidnei` | Turma piloto Estrutura de Dados |
 
 Scripts SQL idempotentes (`IF NOT EXISTS`) permitem evolução sem recriar o banco.
@@ -622,7 +707,7 @@ Scripts SQL idempotentes (`IF NOT EXISTS`) permitem evolução sem recriar o ban
 | Confidencialidade | AES-GCM para nome/e-mail; bcrypt para senha |
 | Integridade | FK no SQL; validação de gabarito no OMR |
 | Disponibilidade | Hospedagem Somee; dependência de rede no app |
-| Rastreabilidade | `Audit_Log` para ações admin |
+| Rastreabilidade | `Audit_Log` para ações admin (incl. inativação/reativação) |
 | Autenticação | RA + senha + tipo de perfil |
 | LGPD | Minimização (RA em claro por necessidade de login); cifra de PII sensível |
 
@@ -643,6 +728,7 @@ Scripts SQL idempotentes (`IF NOT EXISTS`) permitem evolução sem recriar o ban
 | **RA** | Registro acadêmico usado como login |
 | **Gabarito** | Alternativa correta (A–E) de cada questão |
 | **Capa** | Folha de respostas com bolhas OMR |
+| **Soft delete** | Inativação (`ativo = 0`) em vez de exclusão imediata de usuários |
 | **PII em repouso** | Dados cifrados no banco SQL |
 
 ---
@@ -651,14 +737,22 @@ Scripts SQL idempotentes (`IF NOT EXISTS`) permitem evolução sem recriar o ban
 
 | Arquivo | Linhas de responsabilidade (aprox.) |
 |---------|-------------------------------------|
-| `api-unichek/index.js` | Rotas globais, login, turmas admin, professor, aluno |
-| `api-unichek/adminRoutes.js` | `/admin/usuarios`, matérias, grade |
-| `api-unichek/adminService.js` | Transações de usuário e matéria |
-| `api-unichek/omrDemo.js` | Visão computacional da folha |
-| `api-unichek/capaProvaHtml.js` | Template HTML/CSS da prova |
-| `api-unichek/dataProtection.js` | Ponte criptografia + senha |
-| `app-unichek/App.js` | Router manual de telas |
+| `api-unichek/src/index.js` | Rotas globais, login, turmas admin, professor, aluno |
+| `api-unichek/src/routes/adminRoutes.js` | `/admin/usuarios`, inativar/reativar, matérias, grade |
+| `api-unichek/src/services/adminService.js` | Transações de usuário, inativação, reativação |
+| `api-unichek/src/services/adminAnalyticsService.js` | Agregações para gráficos admin |
+| `api-unichek/src/services/adminRelatorioService.js` | Dados do relatório PDF |
+| `api-unichek/src/lib/omrDemo.js` | Visão computacional da folha |
+| `api-unichek/src/lib/capaProvaHtml.js` | Template HTML/CSS da prova |
+| `api-unichek/src/services/dataProtection.js` | Ponte criptografia + senha |
+| `app-unichek/App.js` | Router manual de telas + SafeArea |
+| `app-unichek/src/components/AdminGraficos.js` | Gráficos pizza/torre/linha |
+| `app-unichek/src/screens/Administrador/GraficosAdmin.js` | Tela de indicadores |
+| `app-unichek/src/screens/Administrador/GerenciarUsuarios.js` | CRUD + inativos |
 | `app-unichek/src/screens/Professor/CorrigirProvaProfessor.js` | UX de correção OMR |
+| `app-unichek/src/utils/nomeArquivoPdf.js` | Nomes padronizados de PDF |
+| `app-unichek/src/utils/relatorioAdminHtml.js` | HTML do relatório admin |
+| `documentação/gerar-como-funciona-pdf.js` | Gera `COMO-FUNCIONA.html` para estudo |
 
 ---
 
@@ -704,7 +798,20 @@ Content-Type: application/json
 4. [ ] Professor cria prova e gera PDF;
 5. [ ] Foto da folha → correção OMR → nota no app aluno;
 6. [ ] Logs de auditoria visíveis no admin;
-7. [ ] Nome legível no PDF (não `enc:v1:...`).
+7. [ ] Nome legível no PDF (não `enc:v1:...`);
+8. [ ] Gráficos admin carregam KPIs (incl. inativos);
+9. [ ] Inativar usuário → login bloqueado → reativar ou cadastrar mesmo RA;
+10. [ ] Relatório PDF exportado da tela de gráficos.
+
+---
+
+## Apêndice C — Gerar HTML/PDF deste documento
+
+```bash
+node documentação/gerar-como-funciona-pdf.js
+```
+
+Abre `COMO-FUNCIONA.html` (raiz do projeto ou `documentação/COMO-FUNCIONA.html`) no navegador para estudo ou **Ctrl+P → Salvar como PDF**.
 
 ---
 

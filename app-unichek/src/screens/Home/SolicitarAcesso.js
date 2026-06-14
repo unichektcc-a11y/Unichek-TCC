@@ -1,9 +1,14 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator, ScrollView, Image } from 'react-native'; // <--- Adicionei Image aqui
-import { Picker } from '@react-native-picker/picker'; 
+import { StyleSheet, View, Text, TextInput, Alert, ScrollView, Image } from 'react-native';
+import { Picker } from '@react-native-picker/picker';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
+
+const ACCENT = '#F9A825';
 
 export default function SolicitarAcesso({ onBack }) {
+  const { safeTop } = useEdgeToEdgeScreen(0);
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [ra, setRa] = useState('');
@@ -96,13 +101,9 @@ export default function SolicitarAcesso({ onBack }) {
           </Picker>
         </View>
 
-        <TouchableOpacity style={styles.btn} onPress={handleSolicitar} disabled={loading}>
-          {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnTxt}>ENVIAR SOLICITAÇÃO</Text>}
-        </TouchableOpacity>
+        <AppButton title="Enviar solicitação" icon="send" color={ACCENT} onPress={handleSolicitar} loading={loading} />
 
-        <TouchableOpacity onPress={onBack} style={styles.btnVoltar}>
-          <Text style={styles.txtVoltar}>Cancelar e Voltar</Text>
-        </TouchableOpacity>
+        <AppButton title="Cancelar e voltar" variant="ghost" icon="arrow-left" color={ACCENT} onPress={onBack} style={{ marginTop: 16 }} />
       </View>
     </ScrollView>
   );
@@ -119,8 +120,4 @@ const styles = StyleSheet.create({
   input: { backgroundColor: '#FFF', padding: 15, borderRadius: 10, marginBottom: 15, borderWidth: 1, borderColor: '#CFD8DC' },
   pickerContainer: { backgroundColor: '#FFF', borderRadius: 10, marginBottom: 25, borderWidth: 1, borderColor: '#CFD8DC', overflow: 'hidden' },
   picker: { height: 55, width: '100%' },
-  btn: { backgroundColor: '#ffd000', padding: 18, borderRadius: 10, alignItems: 'center', elevation: 3 },
-  btnTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
-  btnVoltar: { marginTop: 20 },
-  txtVoltar: { color: '#ffd000', textAlign: 'center', fontSize: 15, textDecorationLine: 'underline' }
 });

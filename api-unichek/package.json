@@ -16,6 +16,7 @@
     "migrate-provas-data-prova": "node scripts/migrations/migrate-provas-data-prova.js",
     "migrate-criptografia-dados": "node scripts/migrations/migrate-criptografia-dados.js",
     "migrate-schema-app": "node scripts/migrations/migrate-schema-app.js",
+    "migrate-usuario-ativo": "node scripts/migrations/migrate-usuario-ativo.js",
     "migrate-cloud": "node scripts/run-cloud-sql.js",
     "test-db": "node scripts/test-db-connection.js",
     "seed:banco-questoes": "node scripts/seeds/seed-banco-questoes.js",
@@ -23,6 +24,9 @@
     "seed:usuarios-demo": "node scripts/seeds/seed-usuarios-demo.js",
     "seed:turma-sidnei": "node scripts/seeds/seed-turma-sidnei-estrutura-dados.js",
     "seed:questoes-enem": "node scripts/seeds/seed-questoes-banco-enem.js",
+    "seed:questoes-10": "node scripts/seeds/seed-questoes-banco-10-por-materia.js",
+    "seed:gustavo-dev": "node scripts/seeds/alocar-gustavo-dev-materias.js",
+    "seed:banco-dados-questoes": "node scripts/seeds/seed-banco-dados-questoes.js",
     "start": "node index.js"
   },
   "keywords": [],

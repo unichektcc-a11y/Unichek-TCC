@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import {
   View,
@@ -22,10 +23,15 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
 import { getApiUrl } from '../../config/api';
-import { uriImagemQuestao } from '../../utils/imagemQuestao';
+import { uriImagemQuestao, temImagemQuestao } from '../../utils/imagemQuestao';
 import { lerJsonResposta } from '../../utils/fetchJson';
+import { nomePdfProva, prepararPdfParaCompartilhar } from '../../utils/nomeArquivoPdf';
+import { useHardwareBack } from '../../hooks/useHardwareBack';
+import AppButton from '../../components/AppButton';
+import { buildButtonStyles } from '../../theme/appButtons';
 
 const LETRAS = ['A', 'B', 'C', 'D', 'E'];
+const BTN_THEME = buildButtonStyles('#3949AB');
 
 const TABS_CONFIG = [
   { key: 'enunciado', label: 'Enunciado', sub: 'comando + imagem', icon: 'text-box-outline' },
@@ -109,6 +115,33 @@ function resumoLinha(texto, max = 80) {
   return `${t.slice(0, max)}…`;
 }
 
+function palavrasConsultaBanco(buscaCruda) {
+  const norm = normalizarTextoQuestao(buscaCruda);
+  if (!norm) return [];
+  return norm.split(/\s+/).filter(Boolean);
+}
+
+function textoBancoParaBusca(item) {
+  const partes = [
+    item.enunciado,
+    item.opcao_a,
+    item.opcao_b,
+    item.opcao_c,
+    item.opcao_d,
+    item.opcao_e,
+    item.nome_criador,
+    String(item.id ?? ''),
+    String(item.alternativa_correta ?? ''),
+  ];
+  return normalizarTextoQuestao(partes.join(' \n '));
+}
+
+function itemBancoCorrespondeBusca(item, palavras) {
+  if (palavras.length === 0) return true;
+  const haystack = textoBancoParaBusca(item);
+  return palavras.every((w) => haystack.includes(w));
+}
+
 function resumoOpcaoPreview(texto, max = 220) {
   const t = String(texto || '').trim().replace(/\s+/g, ' ');
   if (t.length <= max) return t || '—';
@@ -185,6 +218,7 @@ function fmtDataProva(p) {
 }
 
 export default function CriarProvaProfessor({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(8);
   const { width: windowWidth } = useWindowDimensions();
   const previewImgMaxW = Math.max(200, Math.min(windowWidth - 56, 520));
 
@@ -213,6 +247,10 @@ export default function CriarProvaProfessor({ user, onBack }) {
   const [editorTab, setEditorTab] = useState('enunciado');
   const [montagemModo, setMontagemModo] = useState('manual');
   const [qtdSorteio, setQtdSorteio] = useState('10');
+  const [bancoLista, setBancoLista] = useState([]);
+  const [bancoSelecionados, setBancoSelecionados] = useState([]);
+  const [carregandoBancoLista, setCarregandoBancoLista] = useState(false);
+  const [buscaBancoSelecao, setBuscaBancoSelecao] = useState('');
   const [provaPdfModal, setProvaPdfModal] = useState(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [gerandoCapa, setGerandoCapa] = useState(false);
@@ -396,6 +434,82 @@ export default function CriarProvaProfessor({ user, onBack }) {
     setTurmaId(null);
     if (turmasOpcoes.length === 1) setTurmaId(turmasOpcoes[0].id);
   }, [turmasOpcoes]);
+
+  useEffect(() => {
+    setBancoSelecionados([]);
+    setBuscaBancoSelecao('');
+  }, [materiaId]);
+
+  const carregarBancoLista = useCallback(async () => {
+    const mid = numId(materiaId);
+    if (!Number.isFinite(pid) || !Number.isFinite(mid)) {
+      setBancoLista([]);
+      return;
+    }
+    setCarregandoBancoLista(true);
+    try {
+      const baseUrl = await getApiUrl();
+      const res = await fetch(`${baseUrl}/professor/${pid}/banco-questoes?id_materia=${mid}`);
+      const data = await res.json();
+      setBancoLista(data.success ? data.lista || [] : []);
+      if (!data.success && data.message) Alert.alert('Banco de questões', data.message);
+    } catch {
+      setBancoLista([]);
+      Alert.alert('Erro', 'Não foi possível carregar o banco desta matéria.');
+    } finally {
+      setCarregandoBancoLista(false);
+    }
+  }, [pid, materiaId]);
+
+  useEffect(() => {
+    if (montagemModo === 'banco_escolha' && materiaId != null) {
+      carregarBancoLista();
+    }
+  }, [montagemModo, materiaId, carregarBancoLista]);
+
+  const palavrasBuscaBanco = useMemo(() => palavrasConsultaBanco(buscaBancoSelecao), [buscaBancoSelecao]);
+
+  const bancoListaFiltrada = useMemo(() => {
+    if (palavrasBuscaBanco.length === 0) return bancoLista;
+    return bancoLista.filter((it) => itemBancoCorrespondeBusca(it, palavrasBuscaBanco));
+  }, [bancoLista, palavrasBuscaBanco]);
+
+  const toggleQuestaoBanco = (idRaw) => {
+    const id = numId(idRaw);
+    if (!Number.isFinite(id)) return;
+    setBancoSelecionados((prev) => {
+      const idx = prev.findIndex((x) => mesmoId(x, id));
+      if (idx >= 0) return prev.filter((x) => !mesmoId(x, id));
+      if (prev.length >= 200) {
+        Alert.alert('Limite', 'Máximo de 200 questões por prova.');
+        return prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const limparSelecaoBanco = () => setBancoSelecionados([]);
+
+  const ordemQuestaoBanco = (idRaw) => {
+    const id = numId(idRaw);
+    const idx = bancoSelecionados.findIndex((x) => mesmoId(x, id));
+    return idx >= 0 ? idx + 1 : null;
+  };
+
+  const voltarHardware = useCallback(() => {
+    if (provaPdfModal) {
+      setProvaPdfModal(null);
+      return true;
+    }
+    if (showDatePicker) {
+      setShowDatePicker(false);
+      return true;
+    }
+    onBack();
+    return true;
+  }, [provaPdfModal, showDatePicker, onBack]);
+
+  useHardwareBack(voltarHardware);
 
   const atualizarQuestao = (patch) => {
     setQuestoes((prev) =>
@@ -749,6 +863,90 @@ export default function CriarProvaProfessor({ user, onBack }) {
     }
   };
 
+  const enviarProvaBancoSelecionada = async () => {
+    const t = titulo.trim();
+    const mid = numId(materiaId);
+    const tid = numId(turmaId);
+    if (!t || materiaId == null || turmaId == null || !Number.isFinite(mid) || !Number.isFinite(tid)) {
+      Alert.alert('Atenção', 'Escolha a matéria, a turma e o título da prova.');
+      return;
+    }
+    if (!Number.isFinite(pid)) {
+      Alert.alert('Sessão', 'Faça login novamente.');
+      return;
+    }
+    if (!validarDataProvaIso(dataProvaIso)) {
+      Alert.alert('Atenção', 'Informe a data da prova no formato DD-MM-AAAA (ex.: 28-05-2026).');
+      return;
+    }
+    if (bancoSelecionados.length < 1) {
+      Alert.alert('Seleção', 'Marque ao menos uma questão do banco para montar a prova.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const baseUrl = await getApiUrl();
+      const res = await fetch(`${baseUrl}/professor/provas/banco-selecionada`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id_professor: pid,
+          id_materia: mid,
+          id_turma: tid,
+          titulo: t,
+          data_prova: dataProvaIso.trim(),
+          ids_questoes_banco: bancoSelecionados,
+        }),
+      });
+      const raw = await res.text();
+      let data = {};
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        Alert.alert(
+          'Resposta inválida',
+          `Servidor não retornou JSON (HTTP ${res.status}). Reinicie a API ou confira o IP em api.js.\n${raw.slice(0, 280)}`,
+        );
+        return;
+      }
+      if (data.success && res.ok) {
+        const idNova = data.id_prova;
+        const botoes = [];
+        if (Number.isFinite(numId(idNova))) {
+          botoes.push({
+            text: 'Capa OMR (folha resposta)',
+            onPress: () => {
+              gerarPdfCapaOmR(idNova);
+            },
+          });
+        }
+        botoes.push({ text: 'OK' });
+        Alert.alert('Sucesso', data.message || 'Prova criada.', botoes);
+        setTitulo('');
+        resetDataProvaHoje();
+        setMateriaId(null);
+        setTurmaId(null);
+        setQuestoes([criarQuestaoEmBranco()]);
+        setBancoSelecionados([]);
+        setBuscaBancoSelecao('');
+        setIdxEditando(0);
+        setEditorTab('enunciado');
+        await carregarTudo();
+      } else {
+        const msg =
+          data.message ||
+          (res.status ? `Servidor HTTP ${res.status}` : '') ||
+          'Tente novamente.';
+        Alert.alert('Não foi possível criar a prova', msg);
+      }
+    } catch (e) {
+      Alert.alert('Erro', e?.message || 'Falha na conexão com o servidor.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const fmtData = (d) => {
     if (!d) return '';
     try {
@@ -930,6 +1128,13 @@ export default function CriarProvaProfessor({ user, onBack }) {
         return;
       }
 
+      const tituloPdf = previewProva?.titulo || provaPdfModal?.titulo || 'Prova';
+      try {
+        uri = await prepararPdfParaCompartilhar(uri, nomePdfProva(tituloPdf));
+      } catch {
+        /* mantém URI original se falhar a cópia */
+      }
+
       try {
         const pode = await Sharing.isAvailableAsync();
         if (pode) {
@@ -1041,10 +1246,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
             })}
           </View>
 
-          <TouchableOpacity style={styles.btnOutline} onPress={irProximaEtapa}>
-            <Text style={styles.btnOutlineTxt}>Continuar para alternativas</Text>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={blueTheme.secondary} />
-          </TouchableOpacity>
+          <AppButton title="Continuar para alternativas" variant="outline" iconRight="arrow-right" color="#3949AB" onPress={irProximaEtapa} style={{ marginTop: 14 }} />
         </>
       );
     }
@@ -1071,15 +1273,9 @@ export default function CriarProvaProfessor({ user, onBack }) {
             </View>
           ))}
           <View style={styles.rowBtnsInferior}>
-            <TouchableOpacity style={styles.btnGhost} onPress={() => setEditorTab('enunciado')}>
-              <MaterialCommunityIcons name="chevron-left" size={22} color={blueTheme.secondary} />
-              <Text style={styles.btnGhostTxt}>Voltar ao enunciado</Text>
-            </TouchableOpacity>
+            <AppButton title="Voltar ao enunciado" variant="ghost" icon="chevron-left" color="#3949AB" onPress={() => setEditorTab('enunciado')} fullWidth={false} />
           </View>
-          <TouchableOpacity style={styles.btnOutline} onPress={irGabarito}>
-            <Text style={styles.btnOutlineTxt}>Continuar para o gabarito</Text>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={blueTheme.secondary} />
-          </TouchableOpacity>
+          <AppButton title="Continuar para o gabarito" variant="outline" iconRight="arrow-right" color="#3949AB" onPress={irGabarito} style={{ marginTop: 14 }} />
         </>
       );
     }
@@ -1122,10 +1318,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
             );
           })}
         </View>
-        <TouchableOpacity style={styles.btnGhost} onPress={() => setEditorTab('alternativas')}>
-          <MaterialCommunityIcons name="chevron-left" size={22} color={blueTheme.secondary} />
-          <Text style={styles.btnGhostTxt}>Revisar alternativas</Text>
-        </TouchableOpacity>
+        <AppButton title="Revisar alternativas" variant="ghost" icon="chevron-left" color="#3949AB" onPress={() => setEditorTab('alternativas')} fullWidth={false} />
       </>
     );
   };
@@ -1135,7 +1328,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
       <View style={styles.container}>
         <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
 
-        <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
+        <View style={[styles.header, { backgroundColor: blueTheme.primary , paddingTop: headerPadTop }]}>
           <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
             <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
           </TouchableOpacity>
@@ -1309,6 +1502,21 @@ export default function CriarProvaProfessor({ user, onBack }) {
                 <Text style={styles.modoChipSub}>Você redige cada questão nesta tela.</Text>
               </TouchableOpacity>
               <TouchableOpacity
+                style={[styles.modoChip, montagemModo === 'banco_escolha' && styles.modoChipSel]}
+                onPress={() => setMontagemModo('banco_escolha')}
+                activeOpacity={0.9}
+              >
+                <MaterialCommunityIcons
+                  name="checkbox-multiple-marked-outline"
+                  size={22}
+                  color={montagemModo === 'banco_escolha' ? blueTheme.primary : '#9E9E9E'}
+                />
+                <Text style={[styles.modoChipTit, montagemModo === 'banco_escolha' && styles.modoChipTitSel]}>
+                  Selecionar do banco
+                </Text>
+                <Text style={styles.modoChipSub}>Escolha questões já cadastradas na matéria.</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
                 style={[styles.modoChip, montagemModo === 'sorteio' && styles.modoChipSel]}
                 onPress={() => setMontagemModo('sorteio')}
                 activeOpacity={0.9}
@@ -1319,7 +1527,7 @@ export default function CriarProvaProfessor({ user, onBack }) {
                   color={montagemModo === 'sorteio' ? blueTheme.primary : '#9E9E9E'}
                 />
                 <Text style={[styles.modoChipTit, montagemModo === 'sorteio' && styles.modoChipTitSel]}>Do banco</Text>
-                <Text style={styles.modoChipSub}>Sorteia questões distintas do banco (sem repetir a mesma).</Text>
+                <Text style={styles.modoChipSub}>Sorteio aleatório automático (sem repetir).</Text>
               </TouchableOpacity>
             </View>
 
@@ -1339,6 +1547,106 @@ export default function CriarProvaProfessor({ user, onBack }) {
                   value={qtdSorteio}
                   onChangeText={setQtdSorteio}
                 />
+              </>
+            ) : montagemModo === 'banco_escolha' ? (
+              <>
+                <Text style={[styles.sectionHeading, { marginTop: 8 }]}>Questões do banco</Text>
+                {!materiaId ? (
+                  <Text style={styles.hint}>Escolha a matéria acima para listar as questões disponíveis.</Text>
+                ) : (
+                  <>
+                    <Text style={styles.hint}>
+                      Toque para marcar/desmarcar. A ordem de seleção define a ordem na prova (Q1, Q2…). Cadastre novas
+                      questões em &quot;Banco de Questões&quot; no menu principal.
+                    </Text>
+                    <View style={styles.bancoSelResumo}>
+                      <Text style={styles.bancoSelResumoTxt}>
+                        {bancoSelecionados.length} selecionada(s)
+                        {bancoLista.length > 0 ? ` · ${bancoLista.length} no banco desta matéria` : ''}
+                      </Text>
+                      {bancoSelecionados.length > 0 ? (
+                        <TouchableOpacity onPress={limparSelecaoBanco} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                          <Text style={styles.bancoSelLimpar}>Limpar</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                    {bancoSelecionados.length > 0 ? (
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bancoOrdemWrap}>
+                        {bancoSelecionados.map((idQ, idx) => {
+                          const item = bancoLista.find((b) => mesmoId(b.id, idQ));
+                          return (
+                            <View key={`sel-${idQ}`} style={styles.bancoOrdemChip}>
+                              <Text style={styles.bancoOrdemNum}>Q{idx + 1}</Text>
+                              <Text style={styles.bancoOrdemEnun} numberOfLines={2}>
+                                {resumoLinha(item?.enunciado, 48)}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                    ) : null}
+                    <View style={styles.buscaBancoLinha}>
+                      <MaterialCommunityIcons name="magnify" size={22} color="#9E9E9E" />
+                      <TextInput
+                        style={styles.buscaBancoInput}
+                        value={buscaBancoSelecao}
+                        onChangeText={setBuscaBancoSelecao}
+                        placeholder="Pesquisar enunciado, autor ou nº da questão…"
+                        placeholderTextColor="#9E9E9E"
+                        autoCorrect={false}
+                        autoCapitalize="none"
+                      />
+                      {buscaBancoSelecao.length > 0 ? (
+                        <TouchableOpacity onPress={() => setBuscaBancoSelecao('')}>
+                          <MaterialCommunityIcons name="close-circle" size={22} color="#BDBDBD" />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                    {carregandoBancoLista ? (
+                      <ActivityIndicator style={{ marginVertical: 24 }} color={blueTheme.secondary} />
+                    ) : bancoLista.length === 0 ? (
+                      <Text style={styles.emptyList}>
+                        Nenhuma questão no banco desta matéria. Cadastre em Banco de Questões.
+                      </Text>
+                    ) : bancoListaFiltrada.length === 0 ? (
+                      <Text style={styles.emptyList}>Nenhuma questão coincide com a pesquisa.</Text>
+                    ) : (
+                      bancoListaFiltrada.slice(0, 50).map((item) => {
+                        const ordem = ordemQuestaoBanco(item.id);
+                        const marcada = ordem != null;
+                        return (
+                          <TouchableOpacity
+                            key={item.id}
+                            style={[styles.bancoSelItem, marcada && styles.bancoSelItemMarcada]}
+                            onPress={() => toggleQuestaoBanco(item.id)}
+                            activeOpacity={0.85}
+                          >
+                            <View style={[styles.bancoSelCheck, marcada && styles.bancoSelCheckMarcada]}>
+                              {marcada ? (
+                                <Text style={styles.bancoSelCheckNum}>{ordem}</Text>
+                              ) : (
+                                <MaterialCommunityIcons name="checkbox-blank-outline" size={22} color="#BDBDBD" />
+                              )}
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={styles.bancoSelEnun} numberOfLines={3}>
+                                {resumoLinha(item.enunciado, 160)}
+                              </Text>
+                              <Text style={styles.bancoSelMeta}>
+                                #{item.id} · {item.nome_criador || 'Professor'} · gabarito{' '}
+                                {String(item.alternativa_correta || '?').toUpperCase().charAt(0)}
+                                {temImagemQuestao(item) ? ' · com figura' : ''}
+                              </Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })
+                    )}
+                    {bancoListaFiltrada.length > 50 ? (
+                      <Text style={styles.hint}>Mostrando 50 de {bancoListaFiltrada.length} resultados. Refine a pesquisa.</Text>
+                    ) : null}
+                  </>
+                )}
               </>
             ) : (
               <>
@@ -1414,14 +1722,24 @@ export default function CriarProvaProfessor({ user, onBack }) {
 
             <TouchableOpacity
               style={[styles.primaryBtn, saving && styles.primaryBtnDisabled]}
-              onPress={montagemModo === 'manual' ? enviarProva : enviarProvaAleatoria}
+              onPress={
+                montagemModo === 'manual'
+                  ? enviarProva
+                  : montagemModo === 'banco_escolha'
+                    ? enviarProvaBancoSelecionada
+                    : enviarProvaAleatoria
+              }
               disabled={saving || materias.length === 0}
             >
               {saving ? (
                 <ActivityIndicator color="#FFF" />
               ) : (
                 <Text style={styles.primaryBtnTxt}>
-                  {montagemModo === 'manual' ? 'Salvar prova inteira' : 'Gerar prova aleatória'}
+                  {montagemModo === 'manual'
+                    ? 'Salvar prova inteira'
+                    : montagemModo === 'banco_escolha'
+                      ? `Criar prova (${bancoSelecionados.length} questão(ões))`
+                      : 'Gerar prova aleatória'}
                 </Text>
               )}
             </TouchableOpacity>
@@ -1926,22 +2244,88 @@ const styles = StyleSheet.create({
   turno: { fontSize: 13, color: '#888' },
   modoRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     marginBottom: 8,
     justifyContent: 'space-between',
+    gap: 8,
   },
   modoChip: {
-    width: '48%',
+    width: '31%',
+    minWidth: 100,
+    flexGrow: 1,
     backgroundColor: '#FFF',
     borderRadius: 14,
     borderWidth: 1,
     borderColor: '#E0E0E0',
-    padding: 12,
-    minHeight: 100,
+    padding: 10,
+    minHeight: 108,
   },
   modoChipSel: { borderColor: '#3949AB', backgroundColor: '#E8EAF6', borderWidth: 2 },
   modoChipTit: { fontSize: 15, fontWeight: 'bold', color: '#616161', marginTop: 6 },
   modoChipTitSel: { color: '#1A237E' },
   modoChipSub: { fontSize: 11, color: '#888', marginTop: 4, lineHeight: 15 },
+
+  bancoSelResumo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    marginTop: 4,
+  },
+  bancoSelResumoTxt: { fontSize: 13, fontWeight: '700', color: '#3949AB' },
+  bancoSelLimpar: { fontSize: 13, fontWeight: '700', color: '#c62828' },
+  bancoOrdemWrap: { marginBottom: 10, flexGrow: 0 },
+  bancoOrdemChip: {
+    width: 140,
+    backgroundColor: '#E8EAF6',
+    borderRadius: 12,
+    padding: 10,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#C5CAE9',
+  },
+  bancoOrdemNum: { fontSize: 12, fontWeight: '800', color: '#1A237E', marginBottom: 4 },
+  bancoOrdemEnun: { fontSize: 11, color: '#546E7A', lineHeight: 15 },
+  buscaBancoLinha: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    paddingHorizontal: 10,
+    marginBottom: 10,
+    minHeight: 46,
+    gap: 6,
+  },
+  buscaBancoInput: { flex: 1, paddingVertical: 8, fontSize: 14, color: '#212121' },
+  bancoSelItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    padding: 12,
+    marginBottom: 8,
+  },
+  bancoSelItemMarcada: { borderColor: '#3949AB', backgroundColor: '#F5F7FF' },
+  bancoSelCheck: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    backgroundColor: '#FAFAFA',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+  },
+  bancoSelCheckMarcada: { backgroundColor: '#3949AB', borderColor: '#3949AB' },
+  bancoSelCheckNum: { color: '#FFF', fontWeight: '800', fontSize: 14 },
+  bancoSelEnun: { fontSize: 14, color: '#212121', lineHeight: 20, fontWeight: '500' },
+  bancoSelMeta: { fontSize: 11, color: '#9E9E9E', marginTop: 6 },
+
   qChipsWrap: { marginVertical: 8, flexGrow: 0 },
   qChip: {
     flexDirection: 'row',
@@ -2005,18 +2389,10 @@ const styles = StyleSheet.create({
   etapaTitulo: { fontSize: 17, fontWeight: 'bold', color: '#1A237E', marginBottom: 6 },
   etapaAjuda: { fontSize: 13, color: '#757575', marginBottom: 12, lineHeight: 19 },
   textAreaGrande: { minHeight: 140 },
-  btnOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#3949AB',
-    marginTop: 14,
-    backgroundColor: '#FAFBFF',
-  },
-  btnOutlineTxt: { color: '#3949AB', fontWeight: 'bold', fontSize: 15, marginRight: 6 },
+  btnOutline: { ...BTN_THEME.outline, marginTop: 14 },
+  btnOutlineTxt: BTN_THEME.outlineText,
+  btnGhost: BTN_THEME.ghost,
+  btnGhostTxt: BTN_THEME.ghostText,
   opLinha: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },
   opBadge: {
     width: 36,
@@ -2030,14 +2406,6 @@ const styles = StyleSheet.create({
   opBadgeTxt: { fontWeight: 'bold', fontSize: 16 },
   inputOpcao: { flex: 1, textAlignVertical: 'top', minHeight: 64 },
   rowBtnsInferior: { marginTop: 4, marginBottom: 4 },
-  btnGhost: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingVertical: 10,
-    marginTop: 4,
-  },
-  btnGhostTxt: { color: '#3949AB', fontSize: 15, fontWeight: '600', marginLeft: 2 },
   enunciadoResumoCaixa: {
     backgroundColor: '#F5F7FF',
     borderRadius: 12,

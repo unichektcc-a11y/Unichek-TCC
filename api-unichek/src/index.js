@@ -18,6 +18,8 @@ const {
     resumoAuditoria,
     contextoExecutor,
 } = require('./services/auditService');
+const { obterGraficosAdmin } = require('./services/adminAnalyticsService');
+const { obterRelatorioAdmin } = require('./services/adminRelatorioService');
 const dp = require('./services/dataProtection');
 const dtBr = require('./lib/dateTimeBr');
 const { registerAdminRoutes } = require('./routes/adminRoutes');
@@ -53,22 +55,27 @@ function usuarioSemSenha(row) {
 /** Login: busca por RA/tipo e valida senha (hash bcrypt ou legado em texto). */
 async function autenticarUsuarioPorRa(pool, ra, senha, tipo) {
     const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
+    const temAtivo = await usuariosTemAtivo(pool);
     const colPrecisa = temPrecisa
         ? 'precisa_alterar_senha'
         : 'CAST(0 AS BIT) AS precisa_alterar_senha';
+    const colAtivo = temAtivo ? 'ativo' : 'CAST(1 AS BIT) AS ativo';
     const result = await pool
         .request()
         .input('ra', sql.VarChar, ra)
         .input('tipo', sql.VarChar, tipo)
         .query(`
-            SELECT id, nome, ra, email, tipo, id_turma, senha, ${colPrecisa}
+            SELECT id, nome, ra, email, tipo, id_turma, senha, ${colPrecisa}, ${colAtivo}
             FROM Usuarios
             WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)
         `);
-    if (!result.recordset.length) return null;
+    if (!result.recordset.length) return { status: 'invalido' };
     const row = result.recordset[0];
     const ok = await dp.verificarSenha(senha, row.senha);
-    if (!ok) return null;
+    if (!ok) return { status: 'invalido' };
+    if (temAtivo && (row.ativo === false || row.ativo === 0)) {
+        return { status: 'inativo' };
+    }
     const novoHash = await dp.hashSenhaSeNecessario(senha, row.senha);
     if (novoHash) {
         const sqlUp = temPrecisa
@@ -76,11 +83,12 @@ async function autenticarUsuarioPorRa(pool, ra, senha, tipo) {
             : 'UPDATE Usuarios SET senha = @sn WHERE id = @id';
         await pool.request().input('id', sql.Int, row.id).input('sn', sql.VarChar, novoHash).query(sqlUp);
     }
-    return row;
+    return { status: 'ok', row };
 }
 
 let _cacheColPrecisaAlterarSenha = null;
 let _cacheRecuperacaoSenhaCompleta = null;
+let _cacheColAtivo = null;
 
 async function dboTemColuna(pool, tableName, columnName) {
     const tablesOk = new Set(['Usuarios', 'SolicitacoesSenha']);
@@ -101,6 +109,16 @@ async function usuariosTemPrecisaAlterarSenha(pool) {
         _cacheColPrecisaAlterarSenha = false;
     }
     return _cacheColPrecisaAlterarSenha;
+}
+
+async function usuariosTemAtivo(pool) {
+    if (_cacheColAtivo !== null) return _cacheColAtivo;
+    try {
+        _cacheColAtivo = await dboTemColuna(pool, 'Usuarios', 'ativo');
+    } catch {
+        _cacheColAtivo = false;
+    }
+    return _cacheColAtivo;
 }
 
 async function solicitacoesSenhaTemFluxoEmail(pool) {
@@ -1593,12 +1611,15 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
             if (!/invalid object name/i.test(e.message || '')) throw e;
         }
         try {
+            const temAtivo = await usuariosTemAtivo(pool);
+            const filtroAtivo = temAtivo ? 'AND (ativo IS NULL OR ativo = 1)' : '';
             const u = await pool.request().query(`
                 SELECT SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(tipo,''))))='admin' THEN 1 ELSE 0 END) AS n_admin,
                        SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(tipo,''))))='professor' THEN 1 ELSE 0 END) AS n_prof,
                        SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(tipo,''))))='aluno' THEN 1 ELSE 0 END) AS n_aluno,
                        COUNT(*) AS n_total
                 FROM dbo.Usuarios
+                WHERE 1=1 ${filtroAtivo}
             `);
             const r0 = u.recordset[0] || {};
             usuariosPorTipo = {
@@ -1608,6 +1629,17 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
                 outros:
                     Math.max(0, (Number(r0.n_total) || 0) - (Number(r0.n_admin) || 0) - (Number(r0.n_prof) || 0) - (Number(r0.n_aluno) || 0)),
             };
+        } catch (e) {
+            if (!/invalid object name/i.test(e.message || '')) throw e;
+        }
+
+        let usuariosInativos = 0;
+        try {
+            const temAtivo = await usuariosTemAtivo(pool);
+            if (temAtivo) {
+                const inv = await pool.request().query('SELECT COUNT(*) AS n FROM dbo.Usuarios WHERE ativo = 0');
+                usuariosInativos = Number(inv.recordset[0]?.n) || 0;
+            }
         } catch (e) {
             if (!/invalid object name/i.test(e.message || '')) throw e;
         }
@@ -1678,6 +1710,7 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
                 usuarios_admin: usuariosPorTipo.admin,
                 usuarios_professor: usuariosPorTipo.professor,
                 usuarios_aluno: usuariosPorTipo.aluno,
+                usuarios_inativos: usuariosInativos,
                 solicitacoes_acesso_pendentes: pendAcesso,
                 solicitacoes_senha_pendentes: pendSenha,
                 vinculos_professor_turma: totalProfVinculos,
@@ -1689,6 +1722,30 @@ app.get('/admin/dashboard-resumo', async (req, res) => {
         });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** Gráficos e indicadores analíticos para o painel administrativo. */
+app.get('/admin/dashboard-graficos', async (req, res) => {
+    try {
+        const pool = await sql.connect(dbConfig);
+        const graficos = await obterGraficosAdmin(pool);
+        res.json({ success: true, graficos });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** Relatório analítico (geral ou por área) com filtro de período. */
+app.get('/admin/relatorio', async (req, res) => {
+    try {
+        const pool = await sql.connect(dbConfig);
+        const relatorio = await obterRelatorioAdmin(pool, req.query);
+        res.json({ success: true, relatorio });
+    } catch (err) {
+        const msg = err.message || 'Erro ao gerar relatório.';
+        const status = /inválido|Informe/i.test(msg) ? 400 : 500;
+        res.status(status).json({ success: false, message: msg });
     }
 });
 
@@ -1723,9 +1780,19 @@ app.post('/login', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
-        const row = await autenticarUsuarioPorRa(pool, ra, senha, tipo);
+        const auth = await autenticarUsuarioPorRa(pool, ra, senha, tipo);
 
-        if (row) {
+        if (auth.status === 'inativo') {
+            return res.json({
+                success: false,
+                codigo: 'usuario_inativo',
+                message:
+                    'Sua conta está inativa. Na tela inicial, use "Solicitar acesso" para pedir reativação ao administrador.',
+            });
+        }
+
+        if (auth.status === 'ok' && auth.row) {
+            const row = auth.row;
             const user = usuarioSemSenha(row);
             if (temPrecisa) {
                 user.precisa_alterar_senha = Boolean(row.precisa_alterar_senha);
@@ -1777,7 +1844,15 @@ app.post('/auth/definir-nova-senha-obrigatoria', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         const rowAuth = await autenticarUsuarioPorRa(pool, ra, senha_atual, tipo);
-        if (!rowAuth) {
+        if (rowAuth.status === 'inativo') {
+            return res.json({
+                success: false,
+                codigo: 'usuario_inativo',
+                message:
+                    'Sua conta está inativa. Use "Solicitar acesso" na tela inicial para pedir reativação ao administrador.',
+            });
+        }
+        if (rowAuth.status !== 'ok' || !rowAuth.row) {
             return res.json({ success: false, message: 'Senha atual incorreta.' });
         }
         const snHash = await dp.hashSenhaComRequisitos(nova);
@@ -2586,9 +2661,11 @@ app.get('/professor/:pid/provas/:idProva/capa', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         const cab = await pool.request().input('pid', sql.Int, idP).input('idp', sql.Int, idProva).query(`
-            SELECT p.titulo, p.dt_criacao, p.data_prova, m.nome_materia, u.nome AS nome_professor
+            SELECT p.titulo, p.dt_criacao, p.data_prova, m.nome_materia, t.nome_turma, t.periodo AS turno_turma,
+                   u.nome AS nome_professor
             FROM Provas p
             INNER JOIN Materias m ON p.id_materia = m.id
+            INNER JOIN Turmas t ON p.id_turma = t.id
             INNER JOIN Usuarios u ON p.id_professor = u.id
             WHERE p.id = @idp AND p.id_professor = @pid
         `);
@@ -2603,6 +2680,8 @@ app.get('/professor/:pid/provas/:idProva/capa', async (req, res) => {
         const html = montarHtmlCapaProva(
             {
                 materia: row.nome_materia,
+                nome_turma: row.nome_turma,
+                turno_turma: row.turno_turma,
                 dataTexto: textoDataProvaCapa(row),
                 professorNome: row.nome_professor,
                 titulo: row.titulo,
@@ -3762,8 +3841,8 @@ app.get('/professor/:id/banco-questoes', async (req, res) => {
             return res.status(403).json({ success: false, message: 'Você não leciona esta matéria em nenhuma grade.' });
         }
         const colImgQb = tabelaTemImagem('Questoes_Banco')
-            ? 'qb.imagem, qb.imagem_altura'
-            : 'CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura';
+            ? `CASE WHEN qb.imagem IS NOT NULL AND LEN(qb.imagem) > 0 THEN 1 ELSE 0 END AS tem_imagem, qb.imagem_altura`
+            : 'CAST(0 AS BIT) AS tem_imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura';
         const result = await pool.request().input('m', sql.Int, idMateria).query(`
             SELECT TOP (500) qb.id, qb.id_materia, qb.id_professor_criador, qb.enunciado,
                    qb.opcao_a, qb.opcao_b, qb.opcao_c, qb.opcao_d, qb.opcao_e, qb.alternativa_correta, qb.dt_criacao,
@@ -3780,7 +3859,10 @@ app.get('/professor/:id/banco-questoes', async (req, res) => {
         const total = countReq.recordset[0]?.n ?? result.recordset.length;
         res.json({
             success: true,
-            lista: dp.mapListaPii(result.recordset || []),
+            lista: dp.mapListaPii(result.recordset || []).map((row) => ({
+                ...row,
+                tem_imagem: !!(row.tem_imagem === true || row.tem_imagem === 1),
+            })),
             total,
         });
     } catch (err) {
@@ -3861,6 +3943,64 @@ app.post('/professor/banco-questoes', async (req, res) => {
             await transaction.rollback();
             throw e;
         }
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabela Questoes_Banco ausente. Execute migracao_banco_questoes.sql no servidor.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** Detalhe de uma questão do banco (com imagem completa para edição). */
+app.get('/professor/:pid/banco-questoes/:id', async (req, res) => {
+    const idProfNum = parseInt(req.params.pid, 10);
+    const idQuestao = parseInt(req.params.id, 10);
+    if (Number.isNaN(idProfNum) || Number.isNaN(idQuestao)) {
+        return res.status(400).json({ success: false, message: 'IDs inválidos.' });
+    }
+    try {
+        let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
+        const temImg = tabelaTemImagem('Questoes_Banco');
+        const colImg = temImg
+            ? 'qb.imagem, qb.imagem_altura'
+            : 'CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura';
+        const rowReq = await pool.request().input('idq', sql.Int, idQuestao).query(`
+            SELECT qb.id, qb.id_materia, qb.id_professor_criador, qb.enunciado,
+                   qb.opcao_a, qb.opcao_b, qb.opcao_c, qb.opcao_d, qb.opcao_e,
+                   qb.alternativa_correta, qb.dt_criacao,
+                   ${colImg},
+                   u.nome AS nome_criador
+            FROM Questoes_Banco qb
+            INNER JOIN Usuarios u ON qb.id_professor_criador = u.id
+            WHERE qb.id = @idq
+        `);
+        if (!rowReq.recordset.length) {
+            return res.status(404).json({ success: false, message: 'Questão não encontrada no banco.' });
+        }
+        const row = dp.descriptografarCamposPii(rowReq.recordset[0]);
+        const idMatNum = Number(row.id_materia);
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('m', sql.Int, idMatNum)
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria em nenhuma grade.' });
+        }
+        const imgNorm = normalizarImagemQuestaoDb(row.imagem);
+        res.json({
+            success: true,
+            questao: {
+                ...row,
+                imagem: imgNorm || null,
+                imagem_altura: row.imagem_altura != null ? String(row.imagem_altura) : null,
+                tem_imagem: !!(imgNorm && String(imgNorm).trim()),
+            },
+        });
     } catch (err) {
         const msg = err.message || '';
         if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
@@ -4194,6 +4334,182 @@ app.post('/professor/provas/aleatoria', async (req, res) => {
             res.status(201).json({
                 success: true,
                 message: `Prova criada com ${qtd} questões sorteadas do banco.`,
+                id_prova: idProva,
+                capa_path: `/professor/${idProfNum}/provas/${idProva}/capa`,
+            });
+        } catch (e) {
+            await transaction.rollback();
+            throw e;
+        }
+    } catch (err) {
+        const msg = err.message || '';
+        if (/invalid column name.*data_prova/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Coluna data_prova ausente. Execute npm run migrate-provas-data-prova no servidor.',
+            });
+        }
+        if (/invalid object name/i.test(msg) && /questoes_banco/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Banco de questões não configurado. Execute migracao_banco_questoes.sql no SQL Server.',
+            });
+        }
+        if (/invalid object name/i.test(msg) && /provas/i.test(msg)) {
+            return res.status(503).json({
+                success: false,
+                message: 'Tabelas de provas ausentes no banco. Execute o script migracao_provas.sql no servidor.',
+            });
+        }
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+/** Cria prova com questões escolhidas manualmente do banco (ordem preservada). */
+app.post('/professor/provas/banco-selecionada', async (req, res) => {
+    const { id_professor, id_materia, id_turma, titulo, data_prova, ids_questoes_banco } = req.body;
+    const idProfNum = parseInt(id_professor, 10);
+    const idMatNum = parseInt(id_materia, 10);
+    const idTurNum = parseInt(id_turma, 10);
+    const tituloTrim = (titulo || '').trim();
+    const dataProvaParsed = parseDataProvaBody(data_prova);
+    if (data_prova != null && String(data_prova).trim() !== '' && !dataProvaParsed) {
+        return res.status(400).json({ success: false, message: 'Data da prova inválida. Use o formato AAAA-MM-DD.' });
+    }
+    const dataProvaGravar = dataProvaParsed || new Date();
+
+    if (Number.isNaN(idProfNum) || Number.isNaN(idMatNum) || Number.isNaN(idTurNum) || !tituloTrim) {
+        return res.status(400).json({ success: false, message: 'Preencha título, matéria e turma (IDs numéricos).' });
+    }
+
+    const idsRaw = Array.isArray(ids_questoes_banco) ? ids_questoes_banco : [];
+    const idsOrdem = [];
+    const idsVistos = new Set();
+    for (const raw of idsRaw) {
+        const idQ = parseInt(raw, 10);
+        if (!Number.isFinite(idQ) || idQ < 1) continue;
+        if (idsVistos.has(idQ)) continue;
+        idsVistos.add(idQ);
+        idsOrdem.push(idQ);
+    }
+    if (idsOrdem.length < 1 || idsOrdem.length > 200) {
+        return res.status(400).json({
+            success: false,
+            message: 'Selecione entre 1 e 200 questões do banco.',
+        });
+    }
+
+    try {
+        let pool = await sql.connect(dbConfig);
+        await garantirCacheImagem(pool);
+        const temImgBanco = tabelaTemImagem('Questoes_Banco');
+        const temImgProva = tabelaTemImagem('Questoes_Prova');
+
+        const vProfMat = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('t', sql.Int, idTurNum)
+            .input('m', sql.Int, idMatNum)
+            .query('SELECT 1 AS ok FROM Grade_Curricular_Conteudos WHERE id_professor = @p AND id_turma = @t AND id_materia = @m');
+        if (!vProfMat.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não leciona esta matéria nesta grade.' });
+        }
+
+        const vProfTur = await pool.request()
+            .input('p', sql.Int, idProfNum)
+            .input('t', sql.Int, idTurNum)
+            .query('SELECT 1 AS ok FROM Professor_Turmas WHERE id_usuario = @p AND id_turma = @t');
+        if (!vProfTur.recordset.length) {
+            return res.status(403).json({ success: false, message: 'Você não está vinculado a esta turma.' });
+        }
+
+        const vMatTur = await pool.request()
+            .input('m', sql.Int, idMatNum)
+            .input('t', sql.Int, idTurNum)
+            .query('SELECT 1 AS ok FROM Materia_Turmas WHERE id_materia = @m AND id_turma = @t');
+        if (!vMatTur.recordset.length) {
+            return res.status(400).json({ success: false, message: 'Esta matéria não é ministrada nesta turma.' });
+        }
+
+        const colImg = temImgBanco
+            ? 'qb.imagem, qb.imagem_altura'
+            : 'CAST(NULL AS NVARCHAR(MAX)) AS imagem, CAST(NULL AS NVARCHAR(20)) AS imagem_altura';
+        const placeholders = idsOrdem.map((_, i) => `@id${i}`).join(', ');
+        const reqQ = pool.request().input('m', sql.Int, idMatNum);
+        idsOrdem.forEach((idQ, i) => reqQ.input(`id${i}`, sql.Int, idQ));
+        const resultQ = await reqQ.query(`
+            SELECT qb.id, qb.enunciado, qb.opcao_a, qb.opcao_b, qb.opcao_c, qb.opcao_d, qb.opcao_e,
+                   qb.alternativa_correta, ${colImg}
+            FROM Questoes_Banco qb
+            WHERE qb.id_materia = @m AND qb.id IN (${placeholders})
+        `);
+        const byId = new Map((resultQ.recordset || []).map((row) => [Number(row.id), row]));
+        const faltando = idsOrdem.filter((idQ) => !byId.has(idQ));
+        if (faltando.length) {
+            return res.status(400).json({
+                success: false,
+                message: `Questão(ões) não encontrada(s) nesta matéria: ${faltando.join(', ')}.`,
+            });
+        }
+        const linhas = idsOrdem.map((idQ) => byId.get(idQ));
+
+        const fps = new Set();
+        for (const row of linhas) {
+            const fp = fingerprintQuestaoBancoRow(row);
+            if (fps.has(fp)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Há questões com conteúdo repetido na seleção. Remova a duplicata.',
+                });
+            }
+            fps.add(fp);
+        }
+
+        let transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            const insP = await new sql.Request(transaction)
+                .input('titulo', sql.NVarChar(200), tituloTrim)
+                .input('prof', sql.Int, idProfNum)
+                .input('mat', sql.Int, idMatNum)
+                .input('tur', sql.Int, idTurNum)
+                .input('dp', sql.Date, dataProvaGravar)
+                .query(`
+                    INSERT INTO Provas (titulo, id_professor, id_materia, id_turma, data_prova)
+                    OUTPUT INSERTED.id AS id_prova
+                    VALUES (@titulo, @prof, @mat, @tur, @dp)
+                `);
+            const idProva = insP.recordset[0].id_prova;
+
+            for (let i = 0; i < linhas.length; i++) {
+                const row = linhas[i];
+                const reqIns = new sql.Request(transaction)
+                    .input('idp', sql.Int, idProva)
+                    .input('ord', sql.Int, i + 1)
+                    .input('enu', sql.NVarChar(1000), row.enunciado)
+                    .input('oa', sql.NVarChar(500), String(row.opcao_a).slice(0, 500))
+                    .input('ob', sql.NVarChar(500), String(row.opcao_b).slice(0, 500))
+                    .input('oc', sql.NVarChar(500), String(row.opcao_c).slice(0, 500))
+                    .input('od', sql.NVarChar(500), String(row.opcao_d).slice(0, 500))
+                    .input('oe', sql.NVarChar(500), String(row.opcao_e).slice(0, 500))
+                    .input('alt', sql.Char(1), String(row.alternativa_correta).trim().charAt(0));
+                if (temImgProva) {
+                    reqIns.input('img', sql.NVarChar(sql.MAX), row.imagem || null);
+                    reqIns.input('imgalt', sql.NVarChar(20), row.imagem_altura || null);
+                    await reqIns.query(`
+                        INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta, imagem, imagem_altura)
+                        VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt, @img, @imgalt)
+                    `);
+                } else {
+                    await reqIns.query(`
+                        INSERT INTO Questoes_Prova (id_prova, ordem, enunciado, opcao_a, opcao_b, opcao_c, opcao_d, opcao_e, alternativa_correta)
+                        VALUES (@idp, @ord, @enu, @oa, @ob, @oc, @od, @oe, @alt)
+                    `);
+                }
+            }
+            await transaction.commit();
+            res.status(201).json({
+                success: true,
+                message: `Prova criada com ${linhas.length} questão(ões) selecionada(s) do banco.`,
                 id_prova: idProva,
                 capa_path: `/professor/${idProfNum}/provas/${idProva}/capa`,
             });
@@ -4720,6 +5036,7 @@ registerAdminRoutes(app, {
     SENHA_PADRAO,
     usuarioSemSenha,
     usuariosTemPrecisaAlterarSenha,
+    usuariosTemAtivo,
     solicitacoesSenhaTemFluxoEmail,
     registrarAuditoria,
     contextoExecutor,

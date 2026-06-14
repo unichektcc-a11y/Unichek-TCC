@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -20,6 +21,7 @@ function numId(v) {
 }
 
 export default function MateriaisAluno({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const greenTheme = {
     primary: '#2E7D32',
     secondary: '#4CAF50',
@@ -81,7 +83,7 @@ export default function MateriaisAluno({ user, onBack }) {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={greenTheme.primary} />
-      <View style={[styles.header, { backgroundColor: greenTheme.primary }]}>
+      <View style={[styles.header, { backgroundColor: greenTheme.primary , paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
@@ -152,7 +154,6 @@ export default function MateriaisAluno({ user, onBack }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F9F9F9' },
   header: {
-    paddingTop: 48,
     paddingBottom: 14,
     paddingHorizontal: 8,
     flexDirection: 'row',

@@ -1,9 +1,14 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
+
+const ADMIN_COLOR = '#C62828';
 
 export default function GerenciarMaterias({ onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [loading, setLoading] = useState(false);
   const [materias, setMaterias] = useState([]);
 
@@ -138,7 +143,7 @@ export default function GerenciarMaterias({ onBack }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack}><MaterialCommunityIcons name="arrow-left" size={30} color="#FFF" /></TouchableOpacity>
         <Text style={styles.headerTitle}>Gestão de Matérias</Text>
         <View style={{width: 30}} />
@@ -168,18 +173,28 @@ export default function GerenciarMaterias({ onBack }) {
           </Text>
           <TextInput style={styles.input} placeholder="Nome da Matéria" value={nomeMateria} onChangeText={setNomeMateria} />
 
-          <TouchableOpacity style={styles.btnSalvar} onPress={salvar}>
-            {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnText}>{editandoId ? "ATUALIZAR" : "CADASTRAR"}</Text>}
-          </TouchableOpacity>
-          {editandoId && <TouchableOpacity onPress={cancelarEdicao} style={{marginTop:12, alignItems:'center'}}><Text style={{color:'#666', fontWeight:'bold'}}>Cancelar Edição</Text></TouchableOpacity>}
+          <AppButton
+            title={editandoId ? 'Atualizar' : 'Cadastrar'}
+            icon="content-save-outline"
+            color={ADMIN_COLOR}
+            onPress={salvar}
+            loading={loading}
+            style={{ marginTop: 10 }}
+          />
+          {editandoId ? (
+            <AppButton title="Cancelar edição" variant="ghost" color="#666" onPress={cancelarEdicao} fullWidth={false} style={{ marginTop: 12, alignSelf: 'center' }} />
+          ) : null}
         </View>
 
         <Text style={styles.subTitulo}>Matérias cadastradas</Text>
         {materiasSelecionadas.length > 0 ? (
-          <TouchableOpacity style={styles.btnExcluirLote} onPress={excluirSelecionadas}>
-            <MaterialCommunityIcons name="trash-can-outline" size={18} color="#FFF" />
-            <Text style={styles.btnExcluirLoteTxt}>Excluir {materiasSelecionadas.length} selecionada(s)</Text>
-          </TouchableOpacity>
+          <AppButton
+            title={`Excluir ${materiasSelecionadas.length} selecionada(s)`}
+            icon="trash-can-outline"
+            variant="danger"
+            onPress={excluirSelecionadas}
+            style={{ marginBottom: 12 }}
+          />
         ) : null}
         {materias.map(m => (
           <View key={m.id} style={[styles.cardMateria, materiasSelecionadas.includes(Number(m.id)) && styles.cardMateriaSelecionada]}>
@@ -212,7 +227,7 @@ export default function GerenciarMaterias({ onBack }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F5F5' },
-  header: { backgroundColor: '#1A4371', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { backgroundColor: '#1A4371', paddingBottom: 20, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   content: { padding: 15 },
   resumoGrid: { flexDirection: 'row', gap: 10, marginBottom: 14 },

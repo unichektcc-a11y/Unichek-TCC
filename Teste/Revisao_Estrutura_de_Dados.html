@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Revisão — Estrutura de Dados</title>
+  <style>
+    @page { size: A4; margin: 18mm 16mm 20mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Calibri, Arial, sans-serif;
+      font-size: 11pt;
+      line-height: 1.45;
+      color: #1a1a1a;
+      max-width: 210mm;
+      margin: 0 auto;
+      padding: 12px 8px 24px;
+    }
+    .capa {
+      text-align: center;
+      padding: 28px 16px 32px;
+      border-bottom: 3px solid #3949AB;
+      margin-bottom: 24px;
+    }
+    .capa h1 {
+      font-size: 22pt;
+      color: #1A237E;
+      margin: 0 0 8px;
+      letter-spacing: -0.02em;
+    }
+    .capa .sub { font-size: 13pt; color: #3949AB; font-weight: 600; margin-bottom: 16px; }
+    .capa .meta { font-size: 10pt; color: #546E7A; }
+    .badge {
+      display: inline-block;
+      background: #E8EAF6;
+      color: #3949AB;
+      font-size: 9pt;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-top: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    h2 {
+      font-size: 14pt;
+      color: #1A237E;
+      border-left: 4px solid #3949AB;
+      padding-left: 10px;
+      margin: 28px 0 14px;
+      page-break-after: avoid;
+    }
+    .resumo {
+      background: #F5F7FA;
+      border: 1px solid #CFD8DC;
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 20px;
+    }
+    .resumo ul { margin: 8px 0 0 18px; padding: 0; }
+    .resumo li { margin-bottom: 6px; }
+    .dica {
+      background: #FFF8E1;
+      border-left: 4px solid #FFA000;
+      padding: 10px 14px;
+      margin: 16px 0;
+      font-size: 10pt;
+    }
+    .questao {
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid #ECEFF1;
+      page-break-inside: avoid;
+    }
+    .questao h3 {
+      font-size: 11pt;
+      color: #3949AB;
+      margin: 0 0 8px;
+    }
+    .enunciado { margin: 0 0 10px; }
+    .alternativas {
+      margin: 0;
+      padding-left: 0;
+      list-style: none;
+    }
+    .alternativas li {
+      margin-bottom: 5px;
+      padding-left: 4px;
+    }
+    .letra { font-weight: 700; color: #37474F; margin-right: 4px; }
+    .certa { color: #2E7D32; }
+    table.gabarito-resumo {
+      width: 100%;
+      max-width: 280px;
+      border-collapse: collapse;
+      margin: 12px 0 20px;
+      font-size: 11pt;
+    }
+    table.gabarito-resumo th, table.gabarito-resumo td {
+      border: 1px solid #B0BEC5;
+      padding: 6px 12px;
+      text-align: center;
+    }
+    table.gabarito-resumo th { background: #E8EAF6; color: #1A237E; }
+    .letra-gab { font-weight: 800; color: #2E7D32; }
+    .page-break { page-break-before: always; }
+    .rodape {
+      margin-top: 32px;
+      padding-top: 12px;
+      border-top: 1px solid #CFD8DC;
+      font-size: 9pt;
+      color: #78909C;
+      text-align: center;
+    }
+    @media print {
+      .print-hint { display: none; }
+      body { padding: 0; }
+    }
+    .print-hint {
+      background: #E3F2FD;
+      border: 1px solid #1565C0;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 10pt;
+    }
+  </style>
+</head>
+<body>
+  <div class="print-hint">
+    <strong>Salvar como PDF:</strong> Ctrl+P → destino <em>Salvar como PDF</em> · margens padrão · gráficos de fundo ativados.
+  </div>
+
+  <header class="capa">
+    <div class="badge">Material de revisão</div>
+    <h1>Estrutura de Dados</h1>
+    <p class="sub">Filas · Vetores · Matrizes</p>
+    <p class="meta">UniCheck · 15 questões objetivas · Gerado em 08/06/2026, 21:38:43</p>
+  </header>
+
+  <section>
+    <h2>O que revisar</h2>
+    <div class="resumo">
+      <p><strong>Conteúdos desta prova:</strong></p>
+      <ul>
+        <li><strong>Filas (Queue):</strong> princípio FIFO, inserção no final e remoção no início, aplicações (impressão, senhas).</li>
+        <li><strong>Implementação:</strong> vetor (tamanho fixo) vs ponteiros/lista (crescimento dinâmico).</li>
+        <li><strong>Vetores em C:</strong> declaração <code>int v[n]</code>, índice base 0, laço <code>for</code> para percorrer.</li>
+        <li><strong>Matrizes:</strong> organização em linhas e colunas, declaração <code>int m[lin][col]</code>, acesso <code>m[i][j]</code>.</li>
+      </ul>
+    </div>
+    <div class="dica">
+      <strong>Dica:</strong> Responda todas as questões abaixo <em>sem consultar o gabarito</em>. Depois confira na seção final e revise os tópicos em que errou.
+    </div>
+  </section>
+
+  <section>
+    <h2>Questões para prática</h2>
+    
+    <article class="questao">
+      <h3>Questão 1</h3>
+      <p class="enunciado">O que significa o princípio FIFO utilizado em filas?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> First Input, First Output – primeiro dado inserido, primeiro dado removido aleatoriamente.</li>
+<li><span class="letra">B)</span> Fast Input, Fast Output – entrada e saída rápidas de dados.</li>
+<li><span class="letra">C)</span> First In, First Out – primeiro a entrar, primeiro a sair.</li>
+<li><span class="letra">D)</span> Final In, Final Out – último a entrar, último a sair.</li>
+<li><span class="letra">E)</span> First Insert, Final Output – primeiro inserido, último removido.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 2</h3>
+      <p class="enunciado">Em uma estrutura de fila, em qual posição ocorre a inserção e em qual ocorre a remoção dos elementos?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Inserção e remoção ocorrem sempre no início.</li>
+<li><span class="letra">B)</span> Inserção e remoção ocorrem sempre no final.</li>
+<li><span class="letra">C)</span> Inserção no início e remoção no final.</li>
+<li><span class="letra">D)</span> Inserção no final e remoção no início.</li>
+<li><span class="letra">E)</span> Inserção e remoção ocorrem em posições aleatórias.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 3</h3>
+      <p class="enunciado">Qual das alternativas apresenta exemplos corretos de aplicações práticas da estrutura de fila?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Pilha de pratos e função recursiva.</li>
+<li><span class="letra">B)</span> Navegação entre páginas e desfazer ações.</li>
+<li><span class="letra">C)</span> Árvore binária e tabela hash.</li>
+<li><span class="letra">D)</span> Lista encadeada e vetor estático.</li>
+<li><span class="letra">E)</span> Fila de impressão e atendimento por senhas.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 4</h3>
+      <p class="enunciado">Sobre a implementação de filas utilizando vetores e ponteiros, assinale a alternativa correta:</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Filas com vetores possuem tamanho ilimitado, enquanto filas com ponteiros possuem tamanho fixo.</li>
+<li><span class="letra">B)</span> Filas com ponteiros não permitem inserção e remoção de elementos.</li>
+<li><span class="letra">C)</span> Filas com vetores utilizam alocação dinâmica obrigatoriamente.</li>
+<li><span class="letra">D)</span> Filas com vetores possuem tamanho fixo, enquanto filas com ponteiros podem crescer dinamicamente.</li>
+<li><span class="letra">E)</span> Não existe diferença entre as duas implementações.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 5</h3>
+      <p class="enunciado">Ao implementar uma função em C para enfileirar um elemento inteiro utilizando vetor, qual operação é realizada?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> O elemento é removido do início da fila.</li>
+<li><span class="letra">B)</span> O elemento é inserido no início da fila.</li>
+<li><span class="letra">C)</span> O elemento substitui todos os valores existentes.</li>
+<li><span class="letra">D)</span> O elemento é inserido aleatoriamente.</li>
+<li><span class="letra">E)</span> O elemento é inserido no final da fila.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 6</h3>
+      <p class="enunciado">Uma fila implementada com vetor possui capacidade máxima para armazenar 10 números inteiros. O que ocorre ao tentar inserir um décimo primeiro elemento?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> O primeiro elemento é removido automaticamente.</li>
+<li><span class="letra">B)</span> O vetor aumenta automaticamente seu tamanho.</li>
+<li><span class="letra">C)</span> O elemento é inserido no início da fila.</li>
+<li><span class="letra">D)</span> A fila fica cheia e a inserção deve ser rejeitada.</li>
+<li><span class="letra">E)</span> O elemento substitui o último valor armazenado.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 7</h3>
+      <p class="enunciado">Em linguagem C, qual comando é utilizado para declarar um vetor de 20 posições do tipo inteiro?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> int vetor;</li>
+<li><span class="letra">B)</span> vetor int[20];</li>
+<li><span class="letra">C)</span> int[20] vetor;</li>
+<li><span class="letra">D)</span> int vetor(20);</li>
+<li><span class="letra">E)</span> int vetor[20];</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 8</h3>
+      <p class="enunciado">Qual índice representa a primeira posição de um vetor em linguagem C?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> 1</li>
+<li><span class="letra">B)</span> -1</li>
+<li><span class="letra">C)</span> 10</li>
+<li><span class="letra">D)</span> 0</li>
+<li><span class="letra">E)</span> Depende do compilador.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 9</h3>
+      <p class="enunciado">Considere o vetor:<br/>int v[5] = {10,20,30,40,50};<br/>Qual valor será exibido por:<br/>printf(&quot;%d&quot;, v[2]);</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> 10</li>
+<li><span class="letra">B)</span> 20</li>
+<li><span class="letra">C)</span> 30</li>
+<li><span class="letra">D)</span> 40</li>
+<li><span class="letra">E)</span> 50</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 10</h3>
+      <p class="enunciado">Em estruturas de dados, qual é a principal característica de uma matriz?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Armazenar apenas caracteres.</li>
+<li><span class="letra">B)</span> Possuir apenas uma dimensão.</li>
+<li><span class="letra">C)</span> Ser composta exclusivamente por ponteiros.</li>
+<li><span class="letra">D)</span> Permitir apenas valores booleanos.</li>
+<li><span class="letra">E)</span> Organizar dados em linhas e colunas.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 11</h3>
+      <p class="enunciado">Como é declarada corretamente uma matriz de inteiros com 3 linhas e 4 colunas em C?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> int matriz(3)(4);</li>
+<li><span class="letra">B)</span> matriz int[3][4];</li>
+<li><span class="letra">C)</span> int[3][4] matriz;</li>
+<li><span class="letra">D)</span> int matriz[3][4];</li>
+<li><span class="letra">E)</span> matriz[3,4] int;</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 12</h3>
+      <p class="enunciado">Qual alternativa representa corretamente o acesso ao elemento da segunda linha e terceira coluna de uma matriz em C?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> matriz(2,3)</li>
+<li><span class="letra">B)</span> matriz[2,3]</li>
+<li><span class="letra">C)</span> matriz{2}{3}</li>
+<li><span class="letra">D)</span> matriz&lt;2&gt;&lt;3&gt;</li>
+<li><span class="letra">E)</span> matriz[1][2]</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 13</h3>
+      <p class="enunciado">Em um vetor de tamanho 10, qual é o índice da última posição válida?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> 10</li>
+<li><span class="letra">B)</span> 11</li>
+<li><span class="letra">C)</span> 1</li>
+<li><span class="letra">D)</span> 9</li>
+<li><span class="letra">E)</span> 0</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 14</h3>
+      <p class="enunciado">Qual estrutura de repetição é mais utilizada para percorrer todos os elementos de um vetor?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> switch</li>
+<li><span class="letra">B)</span> if</li>
+<li><span class="letra">C)</span> typedef</li>
+<li><span class="letra">D)</span> malloc</li>
+<li><span class="letra">E)</span> for</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 15</h3>
+      <p class="enunciado">Qual das alternativas descreve corretamente uma vantagem do uso de matrizes?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Eliminam totalmente o uso de memória RAM.</li>
+<li><span class="letra">B)</span> Permitem apenas armazenamento textual.</li>
+<li><span class="letra">C)</span> Funcionam apenas em sistemas operacionais Linux.</li>
+<li><span class="letra">D)</span> Não podem armazenar números inteiros.</li>
+<li><span class="letra">E)</span> Facilitam a organização e manipulação de dados tabulares.</li></ol>
+    </article>
+  </section>
+
+  <section class="page-break">
+    <h2>Gabarito resumido</h2>
+    <table class="gabarito-resumo">
+      <thead><tr><th>Questão</th><th>Resposta</th></tr></thead>
+      <tbody><tr><td>1</td><td class="letra-gab">C</td></tr>
+<tr><td>2</td><td class="letra-gab">D</td></tr>
+<tr><td>3</td><td class="letra-gab">E</td></tr>
+<tr><td>4</td><td class="letra-gab">D</td></tr>
+<tr><td>5</td><td class="letra-gab">E</td></tr>
+<tr><td>6</td><td class="letra-gab">D</td></tr>
+<tr><td>7</td><td class="letra-gab">E</td></tr>
+<tr><td>8</td><td class="letra-gab">D</td></tr>
+<tr><td>9</td><td class="letra-gab">C</td></tr>
+<tr><td>10</td><td class="letra-gab">E</td></tr>
+<tr><td>11</td><td class="letra-gab">D</td></tr>
+<tr><td>12</td><td class="letra-gab">E</td></tr>
+<tr><td>13</td><td class="letra-gab">D</td></tr>
+<tr><td>14</td><td class="letra-gab">E</td></tr>
+<tr><td>15</td><td class="letra-gab">E</td></tr></tbody>
+    </table>
+
+    <h2>Gabarito comentado</h2>
+    <p style="font-size:10pt;color:#546E7A;margin-bottom:16px;">Alternativa correta marcada com ✓ em cada questão.</p>
+    
+    <article class="questao">
+      <h3>Questão 1</h3>
+      <p class="enunciado">O que significa o princípio FIFO utilizado em filas?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> First Input, First Output – primeiro dado inserido, primeiro dado removido aleatoriamente.</li>
+<li><span class="letra">B)</span> Fast Input, Fast Output – entrada e saída rápidas de dados.</li>
+<li><span class="letra">C)</span> First In, First Out – primeiro a entrar, primeiro a sair. <strong class="certa">✓</strong></li>
+<li><span class="letra">D)</span> Final In, Final Out – último a entrar, último a sair.</li>
+<li><span class="letra">E)</span> First Insert, Final Output – primeiro inserido, último removido.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 2</h3>
+      <p class="enunciado">Em uma estrutura de fila, em qual posição ocorre a inserção e em qual ocorre a remoção dos elementos?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Inserção e remoção ocorrem sempre no início.</li>
+<li><span class="letra">B)</span> Inserção e remoção ocorrem sempre no final.</li>
+<li><span class="letra">C)</span> Inserção no início e remoção no final.</li>
+<li><span class="letra">D)</span> Inserção no final e remoção no início. <strong class="certa">✓</strong></li>
+<li><span class="letra">E)</span> Inserção e remoção ocorrem em posições aleatórias.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 3</h3>
+      <p class="enunciado">Qual das alternativas apresenta exemplos corretos de aplicações práticas da estrutura de fila?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Pilha de pratos e função recursiva.</li>
+<li><span class="letra">B)</span> Navegação entre páginas e desfazer ações.</li>
+<li><span class="letra">C)</span> Árvore binária e tabela hash.</li>
+<li><span class="letra">D)</span> Lista encadeada e vetor estático.</li>
+<li><span class="letra">E)</span> Fila de impressão e atendimento por senhas. <strong class="certa">✓</strong></li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 4</h3>
+      <p class="enunciado">Sobre a implementação de filas utilizando vetores e ponteiros, assinale a alternativa correta:</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Filas com vetores possuem tamanho ilimitado, enquanto filas com ponteiros possuem tamanho fixo.</li>
+<li><span class="letra">B)</span> Filas com ponteiros não permitem inserção e remoção de elementos.</li>
+<li><span class="letra">C)</span> Filas com vetores utilizam alocação dinâmica obrigatoriamente.</li>
+<li><span class="letra">D)</span> Filas com vetores possuem tamanho fixo, enquanto filas com ponteiros podem crescer dinamicamente. <strong class="certa">✓</strong></li>
+<li><span class="letra">E)</span> Não existe diferença entre as duas implementações.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 5</h3>
+      <p class="enunciado">Ao implementar uma função em C para enfileirar um elemento inteiro utilizando vetor, qual operação é realizada?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> O elemento é removido do início da fila.</li>
+<li><span class="letra">B)</span> O elemento é inserido no início da fila.</li>
+<li><span class="letra">C)</span> O elemento substitui todos os valores existentes.</li>
+<li><span class="letra">D)</span> O elemento é inserido aleatoriamente.</li>
+<li><span class="letra">E)</span> O elemento é inserido no final da fila. <strong class="certa">✓</strong></li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 6</h3>
+      <p class="enunciado">Uma fila implementada com vetor possui capacidade máxima para armazenar 10 números inteiros. O que ocorre ao tentar inserir um décimo primeiro elemento?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> O primeiro elemento é removido automaticamente.</li>
+<li><span class="letra">B)</span> O vetor aumenta automaticamente seu tamanho.</li>
+<li><span class="letra">C)</span> O elemento é inserido no início da fila.</li>
+<li><span class="letra">D)</span> A fila fica cheia e a inserção deve ser rejeitada. <strong class="certa">✓</strong></li>
+<li><span class="letra">E)</span> O elemento substitui o último valor armazenado.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 7</h3>
+      <p class="enunciado">Em linguagem C, qual comando é utilizado para declarar um vetor de 20 posições do tipo inteiro?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> int vetor;</li>
+<li><span class="letra">B)</span> vetor int[20];</li>
+<li><span class="letra">C)</span> int[20] vetor;</li>
+<li><span class="letra">D)</span> int vetor(20);</li>
+<li><span class="letra">E)</span> int vetor[20]; <strong class="certa">✓</strong></li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 8</h3>
+      <p class="enunciado">Qual índice representa a primeira posição de um vetor em linguagem C?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> 1</li>
+<li><span class="letra">B)</span> -1</li>
+<li><span class="letra">C)</span> 10</li>
+<li><span class="letra">D)</span> 0 <strong class="certa">✓</strong></li>
+<li><span class="letra">E)</span> Depende do compilador.</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 9</h3>
+      <p class="enunciado">Considere o vetor:<br/>int v[5] = {10,20,30,40,50};<br/>Qual valor será exibido por:<br/>printf(&quot;%d&quot;, v[2]);</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> 10</li>
+<li><span class="letra">B)</span> 20</li>
+<li><span class="letra">C)</span> 30 <strong class="certa">✓</strong></li>
+<li><span class="letra">D)</span> 40</li>
+<li><span class="letra">E)</span> 50</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 10</h3>
+      <p class="enunciado">Em estruturas de dados, qual é a principal característica de uma matriz?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Armazenar apenas caracteres.</li>
+<li><span class="letra">B)</span> Possuir apenas uma dimensão.</li>
+<li><span class="letra">C)</span> Ser composta exclusivamente por ponteiros.</li>
+<li><span class="letra">D)</span> Permitir apenas valores booleanos.</li>
+<li><span class="letra">E)</span> Organizar dados em linhas e colunas. <strong class="certa">✓</strong></li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 11</h3>
+      <p class="enunciado">Como é declarada corretamente uma matriz de inteiros com 3 linhas e 4 colunas em C?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> int matriz(3)(4);</li>
+<li><span class="letra">B)</span> matriz int[3][4];</li>
+<li><span class="letra">C)</span> int[3][4] matriz;</li>
+<li><span class="letra">D)</span> int matriz[3][4]; <strong class="certa">✓</strong></li>
+<li><span class="letra">E)</span> matriz[3,4] int;</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 12</h3>
+      <p class="enunciado">Qual alternativa representa corretamente o acesso ao elemento da segunda linha e terceira coluna de uma matriz em C?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> matriz(2,3)</li>
+<li><span class="letra">B)</span> matriz[2,3]</li>
+<li><span class="letra">C)</span> matriz{2}{3}</li>
+<li><span class="letra">D)</span> matriz&lt;2&gt;&lt;3&gt;</li>
+<li><span class="letra">E)</span> matriz[1][2] <strong class="certa">✓</strong></li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 13</h3>
+      <p class="enunciado">Em um vetor de tamanho 10, qual é o índice da última posição válida?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> 10</li>
+<li><span class="letra">B)</span> 11</li>
+<li><span class="letra">C)</span> 1</li>
+<li><span class="letra">D)</span> 9 <strong class="certa">✓</strong></li>
+<li><span class="letra">E)</span> 0</li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 14</h3>
+      <p class="enunciado">Qual estrutura de repetição é mais utilizada para percorrer todos os elementos de um vetor?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> switch</li>
+<li><span class="letra">B)</span> if</li>
+<li><span class="letra">C)</span> typedef</li>
+<li><span class="letra">D)</span> malloc</li>
+<li><span class="letra">E)</span> for <strong class="certa">✓</strong></li></ol>
+    </article>
+
+    <article class="questao">
+      <h3>Questão 15</h3>
+      <p class="enunciado">Qual das alternativas descreve corretamente uma vantagem do uso de matrizes?</p>
+      <ol class="alternativas" type="A"><li><span class="letra">A)</span> Eliminam totalmente o uso de memória RAM.</li>
+<li><span class="letra">B)</span> Permitem apenas armazenamento textual.</li>
+<li><span class="letra">C)</span> Funcionam apenas em sistemas operacionais Linux.</li>
+<li><span class="letra">D)</span> Não podem armazenar números inteiros.</li>
+<li><span class="letra">E)</span> Facilitam a organização e manipulação de dados tabulares. <strong class="certa">✓</strong></li></ol>
+    </article>
+  </section>
+
+  <footer class="rodape">
+    UniCheck — Revisão Estrutura de Dados · Uso acadêmico · Não divulgar durante a prova.
+  </footer>
+</body>
+</html>

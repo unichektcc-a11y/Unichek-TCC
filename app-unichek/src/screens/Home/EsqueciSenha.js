@@ -1,16 +1,18 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   Alert,
-  ActivityIndicator,
   ScrollView,
   Image,
 } from 'react-native';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
+
+const ACCENT = '#1A4371';
 
 /** Evita expor o e-mail completo na tela após o envio do código. */
 function mascararEmail(email) {
@@ -28,6 +30,7 @@ function mascararEmail(email) {
  * 2) Código correto → API marca e-mail confirmado e o pedido aparece para o administrador.
  */
 export default function EsqueciSenha({ onBack }) {
+  const { safeTop } = useEdgeToEdgeScreen(0);
   const [passo, setPasso] = useState(1);
   const [ra, setRa] = useState('');
   const [email, setEmail] = useState('');
@@ -158,9 +161,7 @@ export default function EsqueciSenha({ onBack }) {
               autoCapitalize="none"
             />
 
-            <TouchableOpacity style={styles.btn} onPress={solicitar} disabled={loading}>
-              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnTxt}>CONTINUAR</Text>}
-            </TouchableOpacity>
+            <AppButton title="Continuar" icon="email-send-outline" color={ACCENT} onPress={solicitar} loading={loading} />
           </>
         ) : (
           <>
@@ -177,19 +178,13 @@ export default function EsqueciSenha({ onBack }) {
               <Text style={styles.devHint}>Código (modo desenvolvimento): {codigoDevHint}</Text>
             ) : null}
 
-            <TouchableOpacity style={styles.btn} onPress={confirmarCodigo} disabled={loading}>
-              {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnTxt}>CONFIRMAR CÓDIGO</Text>}
-            </TouchableOpacity>
+            <AppButton title="Confirmar código" icon="shield-check-outline" color={ACCENT} onPress={confirmarCodigo} loading={loading} />
 
-            <TouchableOpacity onPress={voltarPasso} style={styles.btnSec}>
-              <Text style={styles.btnSecTxt}>Voltar e editar dados</Text>
-            </TouchableOpacity>
+            <AppButton title="Voltar e editar dados" variant="ghost" icon="arrow-left" color={ACCENT} onPress={voltarPasso} fullWidth={false} style={{ marginTop: 8 }} />
           </>
         )}
 
-        <TouchableOpacity onPress={onBack} style={styles.btnVoltar}>
-          <Text style={styles.txtVoltar}>Voltar ao login</Text>
-        </TouchableOpacity>
+        <AppButton title="Voltar ao login" variant="link" color={ACCENT} onPress={onBack} style={{ marginTop: 16 }} />
       </View>
     </ScrollView>
   );

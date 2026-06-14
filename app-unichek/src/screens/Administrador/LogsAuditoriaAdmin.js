@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -48,6 +49,7 @@ function rotuloAcao(acao) {
 }
 
 export default function LogsAuditoriaAdmin({ onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lista, setLista] = useState([]);
@@ -86,7 +88,7 @@ export default function LogsAuditoriaAdmin({ onBack }) {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={crimson} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.hdrBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
@@ -185,7 +187,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: Platform.OS === 'android' ? 44 : 52,
     paddingBottom: 16,
     paddingHorizontal: 8,
     backgroundColor: crimson,

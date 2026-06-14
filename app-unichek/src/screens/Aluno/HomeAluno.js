@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -14,6 +15,9 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
 import { lerJsonResposta } from '../../utils/fetchJson';
+import { useHardwareBack } from '../../hooks/useHardwareBack';
+import AppNavCard from '../../components/AppNavCard';
+import AppChipButton from '../../components/AppChipButton';
 import CalendarioAcademico from '../CalendarioAcademico';
 import MateriaisAluno from './MateriaisAluno';
 import CorrecoesProvaAluno from './CorrecoesProvaAluno';
@@ -53,7 +57,15 @@ function rotuloDias(dias) {
   return `em ${dias}d`;
 }
 
+const MENU_ALUNO = [
+  { k: 'calendario', title: 'Calendário acadêmico', subtitle: 'Provas, trabalhos e atividades divulgadas pelos professores.', icon: 'calendar-clock', color: '#5C6BC0' },
+  { k: 'materiais', title: 'Materiais da turma', subtitle: 'PDFs, Word, planilhas e outros arquivos enviados pelos professores.', icon: 'folder-file-outline', color: '#F9A825' },
+  { k: 'correcoes', title: 'Notas e gabaritos', subtitle: 'Histórico de notas das provas corrigidas e gabarito com suas marcações.', icon: 'chart-timeline-variant', color: '#7B1FA2' },
+  { k: 'boletim', title: 'Boletim do semestre', subtitle: 'Matérias da grade atual, professores, ementas e médias publicadas.', icon: 'certificate-outline', color: '#2E7D32' },
+];
+
 export default function HomeAluno({ user, onLogout }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const greenTheme = {
     primary: '#2E7D32',
     secondary: '#4CAF50',
@@ -92,6 +104,17 @@ export default function HomeAluno({ user, onLogout }) {
   useEffect(() => {
     if (subtela === 'home') carregarResumo(true);
   }, [subtela, carregarResumo]);
+
+  const voltarHardware = useCallback(() => {
+    if (subtela !== 'home') {
+      setSubtela('home');
+      return true;
+    }
+    onLogout();
+    return true;
+  }, [subtela, onLogout]);
+
+  useHardwareBack(voltarHardware);
 
   const atalhosAluno = [
     { k: 'calendario', label: 'Agenda', icon: 'calendar-month', cor: '#5C6BC0' },
@@ -149,7 +172,7 @@ export default function HomeAluno({ user, onLogout }) {
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={greenTheme.primary} />
 
-      <View style={[styles.header, { backgroundColor: greenTheme.primary }]}>
+      <View style={[styles.header, { backgroundColor: greenTheme.primary , paddingTop: headerPadTop }]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.welcomeText}>Olá,</Text>
           <Text style={styles.userName} numberOfLines={1}>{user?.nome || 'Aluno'}</Text>
@@ -186,17 +209,13 @@ export default function HomeAluno({ user, onLogout }) {
           contentContainerStyle={styles.atalhosRow}
         >
           {atalhosAluno.map((a) => (
-            <TouchableOpacity
+            <AppChipButton
               key={a.k}
-              style={[styles.atalhoChip, { borderColor: `${a.cor}55` }]}
+              label={a.label}
+              icon={a.icon}
+              color={a.cor}
               onPress={() => onAtalhoAluno(a.k)}
-              activeOpacity={0.88}
-            >
-              <View style={[styles.atalhoIconBg, { backgroundColor: `${a.cor}18` }]}>
-                <MaterialCommunityIcons name={a.icon} size={22} color={a.cor} />
-              </View>
-              <Text style={[styles.atalhoChipTxt, { color: greenTheme.primary }]}>{a.label}</Text>
-            </TouchableOpacity>
+            />
           ))}
         </ScrollView>
 
@@ -288,53 +307,16 @@ export default function HomeAluno({ user, onLogout }) {
 
         <Text style={[styles.sectionTitle, { marginTop: 10 }]}>Sua Vida Acadêmica</Text>
 
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('calendario')}>
-          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
-            <MaterialCommunityIcons name="calendar-clock" size={32} color={greenTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Calendário acadêmico</Text>
-            <Text style={styles.cardSubtitle}>Provas, trabalhos e atividades divulgadas pelos professores.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('materiais')}>
-          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
-            <MaterialCommunityIcons name="folder-file-outline" size={32} color={greenTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Materiais da turma</Text>
-            <Text style={styles.cardSubtitle}>PDFs, Word, planilhas e outros arquivos enviados pelos professores.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('correcoes')}>
-          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
-            <MaterialCommunityIcons name="chart-timeline-variant" size={32} color={greenTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Notas e gabaritos</Text>
-            <Text style={styles.cardSubtitle}>
-              Histórico de notas das provas corrigidas e acesso ao gabarito oficial com suas marcações.
-            </Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.card} onPress={() => setSubtela('boletim')}>
-          <View style={[styles.iconBox, { backgroundColor: greenTheme.background }]}>
-            <MaterialCommunityIcons name="certificate-outline" size={32} color={greenTheme.secondary} />
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.cardTitle}>Boletim do semestre</Text>
-            <Text style={styles.cardSubtitle}>
-              Matérias da grade atual, professores, ementas e médias publicadas.
-            </Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={24} color="#CCC" />
-        </TouchableOpacity>
+        {MENU_ALUNO.map((item) => (
+          <AppNavCard
+            key={item.k}
+            title={item.title}
+            subtitle={item.subtitle}
+            icon={item.icon}
+            color={item.color}
+            onPress={() => onAtalhoAluno(item.k)}
+          />
+        ))}
       </ScrollView>
     </View>
   );
@@ -343,7 +325,6 @@ export default function HomeAluno({ user, onLogout }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F9F9F9' },
   header: {
-    paddingTop: 50,
     paddingBottom: 30,
     paddingHorizontal: 25,
     borderBottomLeftRadius: 30,

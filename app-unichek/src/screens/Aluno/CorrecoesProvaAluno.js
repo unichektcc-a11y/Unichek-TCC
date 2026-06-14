@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -16,6 +17,9 @@ import * as Sharing from 'expo-sharing';
 import { getApiUrl } from '../../config/api';
 import { GabaritoOficialVersusLeitura, leiturasFromOmrQuestoes } from '../../components/OmrGabaritoPreview';
 import { textoCorrecaoPor } from '../../utils/rotuloAutor';
+import { nomePdfGabaritoAluno, prepararPdfParaCompartilhar } from '../../utils/nomeArquivoPdf';
+import { useHardwareBack } from '../../hooks/useHardwareBack';
+import AppButton from '../../components/AppButton';
 
 const GREEN = { primary: '#2E7D32', secondary: '#4CAF50', pale: '#F1F8E9' };
 
@@ -838,6 +842,7 @@ function montarHtmlRevisaoPdf(cab, questoes) {
 }
 
 export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas' }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(8);
   const [loading, setLoading] = useState(true);
   const [lista, setLista] = useState([]);
   const [trabalhos, setTrabalhos] = useState([]);
@@ -932,6 +937,15 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
         Alert.alert('PDF', 'O gerador não devolveu o arquivo.');
         return;
       }
+
+      const tituloProva = data.cabecalho?.titulo_prova || 'Prova';
+      const nomeAluno = user?.nome || 'Aluno';
+      try {
+        uri = await prepararPdfParaCompartilhar(uri, nomePdfGabaritoAluno(tituloProva, nomeAluno));
+      } catch {
+        /* mantém URI original se falhar a cópia */
+      }
+
       try {
         if (await Sharing.isAvailableAsync()) {
           await Sharing.shareAsync(uri, {
@@ -951,6 +965,21 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
       setPdfBusyId(null);
     }
   };
+
+  const voltarHardware = useCallback(() => {
+    if (abertoId != null) {
+      setAbertoId(null);
+      return true;
+    }
+    if (aba !== 'notas') {
+      setAba('notas');
+      return true;
+    }
+    onBack();
+    return true;
+  }, [abertoId, aba, onBack]);
+
+  useHardwareBack(voltarHardware);
 
   useEffect(() => {
     carregar();
@@ -1281,15 +1310,15 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
             </Text>
           ) : null}
           {renderLinhaProfessor(row)}
-          <TouchableOpacity
-            style={styles.btnVerGabarito}
+          <AppButton
+            title="Ver gabarito"
+            variant="outline"
+            icon="file-check-outline"
+            iconRight="chevron-right"
+            color={GREEN.primary}
             onPress={() => abrirGabarito(row.id_correcao)}
-            activeOpacity={0.85}
-          >
-            <MaterialCommunityIcons name="file-check-outline" size={18} color={GREEN.primary} />
-            <Text style={styles.btnVerGabaritoTxt}>Ver gabarito</Text>
-            <MaterialCommunityIcons name="chevron-right" size={18} color={GREEN.secondary} />
-          </TouchableOpacity>
+            style={{ marginTop: 10 }}
+          />
         </View>
       </View>
     );
@@ -1374,21 +1403,15 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
         </TouchableOpacity>
         {sel && oficial.length > 0 ? (
           <View style={styles.detail}>
-            <TouchableOpacity
-              style={styles.btnPdf}
+            <AppButton
+              title="PDF — gabarito oficial e sua marcação"
+              icon="file-pdf-box"
+              color={GREEN.primary}
               onPress={() => gerarPdfRevisao(row.id_correcao)}
+              loading={pdfBusyId === row.id_correcao}
               disabled={pdfBusyId === row.id_correcao}
-              accessibilityLabel="Gerar PDF da revisão"
-            >
-              {pdfBusyId === row.id_correcao ? (
-                <ActivityIndicator color="#FFF" size="small" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="file-pdf-box" size={22} color="#FFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.btnPdfTxt}>PDF — gabarito oficial e sua marcação</Text>
-                </>
-              )}
-            </TouchableOpacity>
+              style={{ marginBottom: 10 }}
+            />
             <Text style={styles.pdfAjuda}>
               Oficial da prova à esquerda; suas bolhas marcadas à direita. Em caso de dúvida, fale com o professor.
             </Text>
@@ -1410,7 +1433,7 @@ export default function CorrecoesProvaAluno({ user, onBack, initialAba = 'notas'
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={GREEN.primary} />
-      <View style={[styles.header, { backgroundColor: GREEN.primary }]}>
+      <View style={[styles.header, { backgroundColor: GREEN.primary , paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>

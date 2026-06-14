@@ -1,19 +1,20 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   Alert,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   Image,
 } from 'react-native';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
 
+const ACCENT = '#1A4371';
 /**
  * Primeiro acesso ou após reset: tela escurecida com cartão central (sem Modal — evita falha em alguns builds Expo/Android).
  */
@@ -24,6 +25,7 @@ export default function AlterarSenhaObrigatoria({
   onConcluir,
   onCancelar,
 }) {
+  const { safeTop } = useEdgeToEdgeScreen(0);
   const [nova, setNova] = useState('');
   const [confirma, setConfirma] = useState('');
   const [loading, setLoading] = useState(false);
@@ -109,17 +111,9 @@ export default function AlterarSenhaObrigatoria({
               editable={!loading}
             />
 
-            <TouchableOpacity style={styles.btn} onPress={enviar} disabled={loading}>
-              {loading ? (
-                <ActivityIndicator color="#1A4371" />
-              ) : (
-                <Text style={styles.btnTxt}>CONFIRMAR</Text>
-              )}
-            </TouchableOpacity>
+            <AppButton title="Confirmar" icon="lock-check-outline" color={ACCENT} onPress={enviar} loading={loading} />
 
-            <TouchableOpacity onPress={onCancelar} style={styles.link} disabled={loading}>
-              <Text style={styles.linkTxt}>Sair e voltar ao início</Text>
-            </TouchableOpacity>
+            <AppButton title="Sair e voltar ao início" variant="link" color={ACCENT} onPress={onCancelar} disabled={loading} style={{ marginTop: 12 }} />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

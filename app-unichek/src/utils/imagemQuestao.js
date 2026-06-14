@@ -27,3 +27,13 @@ export function uriImagemQuestao(raw) {
   else if (b64.startsWith('UklGR')) mime = 'image/webp';
   return `data:${mime};base64,${b64}`;
 }
+
+/** Indica se a questão tem figura (lista leve com `tem_imagem` ou payload completo). */
+export function temImagemQuestao(item) {
+  if (!item) return false;
+  if (item.tem_imagem === true || item.tem_imagem === 1) return true;
+  const img = item.imagem;
+  if (img == null || img === undefined) return false;
+  if (typeof img === 'object') return false;
+  return String(img).trim().length > 0;
+}

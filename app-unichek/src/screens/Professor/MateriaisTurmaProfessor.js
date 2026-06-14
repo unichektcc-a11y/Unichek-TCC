@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -19,6 +20,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { getApiUrl } from '../../config/api';
 import MaterialPreviewModal, { MaterialLocalPreview } from '../../components/MaterialPreviewModal';
 import { textoPublicadoPor } from '../../utils/rotuloAutor';
+import AppButton from '../../components/AppButton';
 
 function numId(v) {
   const n = Number(v);
@@ -39,6 +41,7 @@ const MIME_PICK = [
 ];
 
 export default function MateriaisTurmaProfessor({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const blueTheme = {
     primary: '#1A237E',
     secondary: '#3949AB',
@@ -264,7 +267,7 @@ export default function MateriaisTurmaProfessor({ user, onBack }) {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
-      <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
+      <View style={[styles.header, { backgroundColor: blueTheme.primary , paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
@@ -333,15 +336,14 @@ export default function MateriaisTurmaProfessor({ user, onBack }) {
             maxLength={500}
           />
 
-          <TouchableOpacity style={styles.btnPick} onPress={escolherArquivo}>
-            <MaterialCommunityIcons
-              name="file-upload-outline"
-              size={22}
-              color={blueTheme.primary}
-              style={{ marginRight: 10 }}
-            />
-            <Text style={styles.btnPickTxt}>{arquivoPendente ? arquivoPendente.nome : 'Escolher arquivo'}</Text>
-          </TouchableOpacity>
+          <AppButton
+            title={arquivoPendente ? arquivoPendente.nome : 'Escolher arquivo'}
+            icon="file-upload-outline"
+            variant="outline"
+            color={blueTheme.primary}
+            onPress={escolherArquivo}
+            style={{ marginBottom: 12 }}
+          />
 
           {arquivoPendente ? (
             <MaterialLocalPreview
@@ -352,17 +354,7 @@ export default function MateriaisTurmaProfessor({ user, onBack }) {
             />
           ) : null}
 
-          <TouchableOpacity
-            style={[styles.btnPrimary, enviando && styles.btnDisabled]}
-            onPress={publicar}
-            disabled={enviando}
-          >
-            {enviando ? (
-              <ActivityIndicator color="#FFF" />
-            ) : (
-              <Text style={styles.btnPrimaryTxt}>Publicar material</Text>
-            )}
-          </TouchableOpacity>
+          <AppButton title="Publicar material" icon="cloud-upload-outline" color={blueTheme.primary} onPress={publicar} loading={enviando} disabled={enviando} />
 
           <Text style={styles.section}>Publicados nesta turma</Text>
           {carregandoLista ? (
@@ -430,7 +422,6 @@ export default function MateriaisTurmaProfessor({ user, onBack }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F9F9F9' },
   header: {
-    paddingTop: 48,
     paddingBottom: 14,
     paddingHorizontal: 8,
     flexDirection: 'row',

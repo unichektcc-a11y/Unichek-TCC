@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -10,12 +11,14 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
 
 const vermelho = '#B22222';
 const azul = '#1A4371';
 const amarelo = '#F9A825';
 
 export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [acessos, setAcessos] = useState([]);
   const [senhas, setSenhas] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -128,10 +131,13 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
         </Text>
       </View>
 
-      <TouchableOpacity style={styles.btnAprovar} onPress={() => handleAprovarAcesso(item)}>
-        <MaterialCommunityIcons name="arrow-right-circle" size={19} color="#FFF" />
-        <Text style={styles.btnAprovarTxt}>Completar cadastro (turma / vínculos)</Text>
-      </TouchableOpacity>
+      <AppButton
+        title="Completar cadastro (turma / vínculos)"
+        icon="arrow-right-circle"
+        color={azul}
+        onPress={() => handleAprovarAcesso(item)}
+        style={{ marginTop: 12 }}
+      />
     </View>
   );
 
@@ -154,10 +160,13 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
         {item.data_pedido ? new Date(item.data_pedido).toLocaleDateString() : 'Recentemente'}
       </Text>
 
-      <TouchableOpacity style={styles.btnAtencao} onPress={() => handleRedefinirSenha(item)}>
-        <MaterialCommunityIcons name="lock-reset" size={19} color="#FFF" />
-        <Text style={styles.btnAprovarTxt}>Redefinir para senha padrão (1234)</Text>
-      </TouchableOpacity>
+      <AppButton
+        title="Redefinir para senha padrão (1234)"
+        icon="lock-reset"
+        color="#FF5722"
+        onPress={() => handleRedefinirSenha(item)}
+        style={{ marginTop: 12 }}
+      />
     </View>
   );
 
@@ -172,7 +181,7 @@ export default function GerenciarSolicitacoes({ onBack, onAprovarComDados }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.backButton}>
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
@@ -236,7 +245,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F5F5' },
   header: {
     backgroundColor: vermelho,
-    paddingTop: 50,
     paddingBottom: 18,
     paddingHorizontal: 18,
     flexDirection: 'row',

@@ -1,11 +1,14 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Alert, ActivityIndicator, Image } from 'react-native';
+import { StyleSheet, View, Text, Alert, Image } from 'react-native';
 import { getApiUrl } from '../../config/api';
 import { LoginCamposAcesso, useLoginSalvo } from '../../components/LoginCamposAcesso';
+import AppButton from '../../components/AppButton';
 
 const ACCENT = '#B22222';
 
 export default function LoginAdmin({ onBack, onLoginSucesso, onEsqueciSenha, onSolicitarAcesso }) {
+  const { safeTop } = useEdgeToEdgeScreen(0);
   const login = useLoginSalvo('admin');
   const [loading, setLoading] = useState(false);
 
@@ -29,6 +32,8 @@ export default function LoginAdmin({ onBack, onLoginSucesso, onEsqueciSenha, onS
       if (data.success) {
         await login.persistirAposLogin();
         onLoginSucesso(data.user, { senhaDigitada: login.senha });
+      } else if (data.codigo === 'usuario_inativo') {
+        Alert.alert('Conta inativa', data.message || 'Use "Solicitar acesso" na tela inicial para pedir reativação.');
       } else {
         Alert.alert('Erro de Acesso', data.message || 'RA ou senha incorretos.');
       }
@@ -40,7 +45,7 @@ export default function LoginAdmin({ onBack, onLoginSucesso, onEsqueciSenha, onS
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: safeTop }]}>
       <View style={styles.logoContainer}>
         <Image source={require('../../../imgs/APPlogo1.png')} style={styles.logo} />
       </View>
@@ -61,23 +66,16 @@ export default function LoginAdmin({ onBack, onLoginSucesso, onEsqueciSenha, onS
         senhaPlaceholder="Senha"
       />
 
-      <TouchableOpacity style={styles.btn} onPress={handleLogin} disabled={loading}>
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.btnTxt}>ACESSAR</Text>}
-      </TouchableOpacity>
+      <View style={styles.actions}>
+        <AppButton title="Acessar" color={ACCENT} onPress={handleLogin} loading={loading} />
 
-      <View style={styles.footerLinks}>
-        <TouchableOpacity onPress={onEsqueciSenha}>
-          <Text style={styles.linkText}>Esqueci minha senha</Text>
-        </TouchableOpacity>
+        <View style={styles.footerLinks}>
+          <AppButton title="Esqueci minha senha" variant="link" color={ACCENT} onPress={onEsqueciSenha} fullWidth={false} />
+          <AppButton title="Solicitar acesso" variant="link" color={ACCENT} onPress={onSolicitarAcesso} fullWidth={false} />
+        </View>
 
-        <TouchableOpacity onPress={onSolicitarAcesso}>
-          <Text style={styles.linkText}>Solicitar Acesso</Text>
-        </TouchableOpacity>
+        <AppButton title="Voltar" variant="ghost" color={ACCENT} onPress={onBack} fullWidth={false} style={styles.voltar} />
       </View>
-
-      <TouchableOpacity onPress={onBack} style={styles.btnVoltar}>
-        <Text style={styles.txtVoltar}>Voltar</Text>
-      </TouchableOpacity>
     </View>
   );
 }
@@ -87,20 +85,12 @@ const styles = StyleSheet.create({
   logoContainer: { alignItems: 'center', marginBottom: 20 },
   logo: { width: 120, height: 120, resizeMode: 'contain' },
   titulo: { fontSize: 24, fontWeight: 'bold', color: ACCENT, textAlign: 'center', marginBottom: 30 },
-  btn: { backgroundColor: ACCENT, padding: 20, borderRadius: 10, alignItems: 'center', elevation: 4, marginTop: 8 },
-  btnTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 18 },
-  btnVoltar: { marginTop: 25 },
-  txtVoltar: { color: ACCENT, textAlign: 'center', textDecorationLine: 'underline', fontSize: 16 },
+  actions: { width: '100%', alignItems: 'center', marginTop: 8 },
   footerLinks: {
-    marginTop: 20,
+    marginTop: 16,
     flexDirection: 'row',
     justifyContent: 'space-between',
     width: '100%',
-    paddingHorizontal: 10,
   },
-  linkText: {
-    color: ACCENT,
-    fontSize: 13,
-    textDecorationLine: 'underline',
-  },
+  voltar: { marginTop: 12 },
 });

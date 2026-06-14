@@ -73,6 +73,13 @@ function prefillOrDash(text) {
     return `<span class="prefill-txt">${escapeHtml(t)}</span>`;
 }
 
+function textoTurmaCapa(p) {
+    const nome = String(p?.turma || p?.nome_turma || '').trim();
+    const turno = String(p?.turno_turma || '').trim();
+    if (nome && turno) return `${nome} (${turno})`;
+    return nome || turno || '';
+}
+
 function normalizarAlturaImagem(v) {
     const k = String(v || '').trim().toLowerCase();
     if (ALTURAS_IMAGEM[k]) return { chave: k, px: ALTURAS_IMAGEM[k] };
@@ -277,9 +284,10 @@ function estiloComum() {
     }
     .exam-prefill .prefill-txt { font-size: 11px; font-weight: 600; color: var(--ink); word-break: break-word; }
     .exam-prefill .prefill-empty { color: var(--muted); font-weight: 500; }
-    .exam-field.mat { flex: 1; }
-    .exam-field.dt { width: 54mm; flex-shrink: 0; }
-    .exam-field.prof { width: 46mm; flex-shrink: 0; }
+    .exam-field.mat { flex: 1.1; min-width: 0; }
+    .exam-field.turma { flex: 1; min-width: 0; }
+    .exam-field.dt { width: 48mm; flex-shrink: 0; }
+    .exam-field.prof { width: 42mm; flex-shrink: 0; }
     .aluno-id-row {
       display: flex;
       gap: 14px;
@@ -755,6 +763,10 @@ function montarCapaTopo(p, opts) {
           <span class="lbl">Matéria</span>
           <div class="exam-line exam-prefill">${prefillOrDash(p?.materia)}</div>
         </div>
+        <div class="exam-field turma">
+          <span class="lbl">Turma</span>
+          <div class="exam-line exam-prefill">${prefillOrDash(textoTurmaCapa(p))}</div>
+        </div>
         <div class="exam-field dt">
           <span class="lbl">Data</span>
           <div class="exam-line exam-prefill">${prefillOrDash(p?.dataTexto)}</div>
@@ -821,7 +833,7 @@ function montarBlocoCapa(p, opts) {
 }
 
 /**
- * @param {{ materia?: string, dataTexto?: string, professorNome?: string, titulo?: string }} p
+ * @param {{ materia?: string, nome_turma?: string, turno_turma?: string, dataTexto?: string, professorNome?: string, titulo?: string }} p
  * @param {{ numeroQuestoes?: number, gabarito?: string[], versaoProfessor?: boolean }} [opts]
  * @returns {string}
  */
@@ -911,6 +923,8 @@ function montarHtmlProvaCompleta(p, questoes, opts) {
         : null;
     const dadosCapa = {
         materia: p?.nome_materia || p?.materia || '',
+        nome_turma: p?.nome_turma || '',
+        turno_turma: p?.turno_turma || '',
         dataTexto:
             p?.dataTexto ||
             (p?.data_prova

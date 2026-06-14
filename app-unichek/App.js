@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { StyleSheet, View, StatusBar, Alert } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { StyleSheet, View, StatusBar, Alert, BackHandler } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AppErrorBoundary from './src/components/AppErrorBoundary';
+import { useHardwareBack } from './src/hooks/useHardwareBack';
 
 // --- 1. IMPORTAÇÕES DAS TELAS ---
 import HomeScreen from './src/screens/Home/HomeScreen';
@@ -18,6 +19,7 @@ import GerenciarMaterias from './src/screens/Administrador/GerenciarMaterias';
 import GerenciarTurmas from './src/screens/Administrador/GerenciarTurmas';
 import GerenciarGradeCurricular from './src/screens/Administrador/GerenciarGradeCurricular';
 import DashboardAdmin from './src/screens/Administrador/DashboardAdmin';
+import GraficosAdmin from './src/screens/Administrador/GraficosAdmin';
 import LogsAuditoriaAdmin from './src/screens/Administrador/LogsAuditoriaAdmin';
 import GerenciarSolicitacoes from './src/screens/Administrador/GerenciarSolicitacoes';
 
@@ -37,7 +39,7 @@ export default function App() {
   const [senhaDoLoginParaTroca, setSenhaDoLoginParaTroca] = useState(null);
   const [gradeTurmaInicial, setGradeTurmaInicial] = useState(null);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     Alert.alert('Sair da conta', 'Deseja realmente sair da conta?', [
       { text: 'Cancelar', style: 'cancel' },
       {
@@ -50,7 +52,7 @@ export default function App() {
         },
       },
     ]);
-  };
+  }, []);
 
   const irHomePorTipo = (user) => {
     const t = String(user?.tipo || '').toLowerCase();
@@ -59,9 +61,49 @@ export default function App() {
     else setTelaAtual('HOME_ALUNO');
   };
 
+  const voltarTelaApp = useCallback(() => {
+    switch (telaAtual) {
+      case 'HOME':
+        Alert.alert('Sair do UniCheck', 'Deseja fechar o aplicativo?', [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Sair', onPress: () => BackHandler.exitApp() },
+        ]);
+        return true;
+      case 'LOGIN_ADMIN':
+      case 'LOGIN_PROFESSOR':
+      case 'LOGIN_ALUNO':
+      case 'SOLICITAR_ACESSO':
+      case 'ESQUECI_SENHA':
+        setTelaAtual('HOME');
+        return true;
+      case 'ALTERAR_SENHA_OBRIGATORIA':
+        handleLogout();
+        return true;
+      case 'DASHBOARD_ADM':
+        handleLogout();
+        return true;
+      case 'GERENCIAR_SOLICITACOES':
+      case 'GERENCIAR_USER':
+      case 'GERENCIAR_TURMAS':
+      case 'GERENCIAR_MATERIAS':
+      case 'GERENCIAR_GRADE_CURRICULAR':
+      case 'GERENCIAR_AUDITORIA':
+      case 'GRAFICOS_ADMIN':
+        if (telaAtual === 'GERENCIAR_USER') setDadosSolicitacao(null);
+        if (telaAtual === 'GERENCIAR_GRADE_CURRICULAR') setGradeTurmaInicial(null);
+        setTelaAtual('DASHBOARD_ADM');
+        return true;
+      default:
+        return false;
+    }
+  }, [telaAtual, handleLogout]);
+
+  const backHandlerAppAtivo = !['HOME_PROFESSOR', 'HOME_ALUNO'].includes(telaAtual);
+  useHardwareBack(voltarTelaApp, backHandlerAppAtivo);
+
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
         <StatusBar barStyle="dark-content" />
 
         <AppErrorBoundary>
@@ -229,6 +271,10 @@ export default function App() {
 
         {telaAtual === 'GERENCIAR_AUDITORIA' && (
           <LogsAuditoriaAdmin onBack={() => setTelaAtual('DASHBOARD_ADM')} />
+        )}
+
+        {telaAtual === 'GRAFICOS_ADMIN' && (
+          <GraficosAdmin onBack={() => setTelaAtual('DASHBOARD_ADM')} />
         )}
 
         </View>

@@ -1,3 +1,4 @@
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -11,8 +12,10 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getApiUrl } from '../../config/api';
+import AppButton from '../../components/AppButton';
 
 export default function BoletimAluno({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(12);
   const [loading, setLoading] = useState(true);
   const [boletim, setBoletim] = useState(null);
   const [aba, setAba] = useState('provas');
@@ -64,7 +67,7 @@ export default function BoletimAluno({ user, onBack }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack}>
           <MaterialCommunityIcons name="arrow-left" size={28} color="#FFF" />
         </TouchableOpacity>
@@ -194,10 +197,14 @@ export default function BoletimAluno({ user, onBack }) {
                       </>
                     ) : null}
                     {m.tem_ementa_pdf ? (
-                      <TouchableOpacity style={styles.pdfBtn} onPress={() => abrirPdf(m.id_materia)}>
-                        <MaterialCommunityIcons name="file-pdf-box" size={20} color="#B22222" />
-                        <Text style={styles.pdfTxt}>{m.ementa_pdf_nome || 'Abrir PDF da ementa'}</Text>
-                      </TouchableOpacity>
+                      <AppButton
+                        title={m.ementa_pdf_nome || 'Abrir PDF da ementa'}
+                        icon="file-pdf-box"
+                        color="#B22222"
+                        onPress={() => abrirPdf(m.id_materia)}
+                        size="sm"
+                        style={{ marginTop: 10 }}
+                      />
                     ) : null}
                   </>
                 ) : null}
@@ -212,7 +219,7 @@ export default function BoletimAluno({ user, onBack }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F1F8E9' },
-  header: { backgroundColor: '#2E7D32', paddingTop: 50, paddingBottom: 18, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { backgroundColor: '#2E7D32', paddingBottom: 18, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   loadingTxt: { marginTop: 10, color: '#558B2F' },

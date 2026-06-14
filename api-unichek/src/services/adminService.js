@@ -57,6 +57,32 @@ async function vincularTurmasProfessor(transaction, userId, turmasIds) {
     }
 }
 
+async function colunaAtivoSql(deps, pool) {
+    const temAtivo = await deps.usuariosTemAtivo(pool);
+    return {
+        temAtivo,
+        selectAtivo: temAtivo ? 'u.ativo' : 'CAST(1 AS BIT) AS ativo',
+        filtroAtivos: temAtivo ? 'AND u.ativo = 1' : '',
+    };
+}
+
+async function buscarUsuarioPorRaTipo(pool, deps, ra, tipo) {
+    const { temAtivo } = await colunaAtivoSql(deps, pool);
+    const colAtivo = temAtivo ? 'ativo' : 'CAST(1 AS BIT) AS ativo';
+    const result = await pool
+        .request()
+        .input('ra', sql.VarChar, String(ra || '').trim())
+        .input('tipo', sql.VarChar, String(tipo || '').trim())
+        .query(`
+            SELECT id, ra, tipo, ${colAtivo}
+            FROM Usuarios
+            WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)
+        `);
+    const row = result.recordset[0] || null;
+    if (!row) return null;
+    return { ...row, ativo: row.ativo !== false && row.ativo !== 0 };
+}
+
 async function finalizarSolicitacaoAcesso(transaction, { idSolicitacao, ra }) {
     if (idSolicitacao && Number.isFinite(idSolicitacao)) {
         await new sql.Request(transaction)
@@ -72,12 +98,103 @@ async function finalizarSolicitacaoAcesso(transaction, { idSolicitacao, ra }) {
 }
 
 /**
+ * Reativa usuário inativo (mesmo RA) e atualiza cadastro.
+ */
+async function reativarUsuario(pool, deps, userId, payload, opts = {}) {
+    const { dp, SENHA_PADRAO, usuariosTemPrecisaAlterarSenha, enviarEmailAcessoUniCheckCriado } = deps;
+    validarPayloadUsuario(payload);
+
+    const snHash =
+        payload.senha && String(payload.senha).trim()
+            ? await dp.hashSenhaComRequisitos(payload.senha)
+            : await dp.hashSenha(SENHA_PADRAO);
+
+    const grava = dp.prepararUsuarioParaBanco({
+        nome: payload.nome,
+        ra: payload.ra,
+        email: payload.email,
+        senhaHash: snHash,
+        tipo: payload.tipo,
+        id_turma: payload.id_turma,
+    });
+
+    const transaction = new sql.Transaction(pool);
+    await transaction.begin();
+    try {
+        const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
+        const temAtivo = await deps.usuariosTemAtivo(pool);
+        const setAtivo = temAtivo ? ', ativo = 1' : '';
+        const setPrecisa = temPrecisa ? ', precisa_alterar_senha = 1' : '';
+
+        await new sql.Request(transaction)
+            .input('id', sql.Int, userId)
+            .input('nome', sql.NVarChar, grava.nome)
+            .input('ra', sql.VarChar, grava.ra)
+            .input('email', sql.NVarChar, grava.email)
+            .input('senha', sql.VarChar, grava.senha)
+            .input('tipo', sql.VarChar, grava.tipo)
+            .input('id_turma', sql.Int, grava.id_turma)
+            .query(`
+                UPDATE Usuarios
+                SET nome = @nome, ra = @ra, email = @email, senha = @senha,
+                    tipo = @tipo, id_turma = @id_turma
+                    ${setAtivo}${setPrecisa}
+                WHERE id = @id
+            `);
+
+        if (payload.tipo === 'professor') {
+            await new sql.Request(transaction)
+                .input('u', sql.Int, userId)
+                .query('DELETE FROM Professor_Turmas WHERE id_usuario = @u');
+            if (payload.turmas_professor.length) {
+                await vincularTurmasProfessor(transaction, userId, payload.turmas_professor);
+            }
+        }
+
+        await finalizarSolicitacaoAcesso(transaction, {
+            idSolicitacao: payload.id_solicitacao_acesso,
+            ra: payload.ra,
+        });
+
+        await transaction.commit();
+
+        if (!opts.silenciarEmail && payload.email) {
+            void enviarEmailAcessoUniCheckCriado({
+                para: payload.email,
+                nome: payload.nome,
+                ra: payload.ra,
+                tipo: payload.tipo,
+                senhaPadrao: SENHA_PADRAO,
+            }).then((r) => {
+                if (!r.ok && !r.skipped) console.warn('[UniCheck mail] Reativação:', r.error);
+            });
+        }
+
+        return { userId, payload, reativado: true };
+    } catch (e) {
+        await transaction.rollback();
+        if (/unique|duplicate|violation/i.test(e.message || '')) {
+            throw erroValidacao('Já existe outro usuário ativo com este RA.', 'ra_duplicado');
+        }
+        throw e;
+    }
+}
+
+/**
  * Cria usuário (cadastro direto ou após aprovação de solicitação).
  * @returns {Promise<{ userId: number, payload: object }>}
  */
 async function criarUsuario(pool, deps, payload, opts = {}) {
     const { dp, SENHA_PADRAO, usuariosTemPrecisaAlterarSenha, enviarEmailAcessoUniCheckCriado } = deps;
     validarPayloadUsuario(payload);
+
+    const existente = await buscarUsuarioPorRaTipo(pool, deps, payload.ra, payload.tipo);
+    if (existente) {
+        if (!existente.ativo) {
+            return reativarUsuario(pool, deps, existente.id, payload, opts);
+        }
+        throw erroValidacao('Já existe um usuário ativo com este RA e perfil.', 'ra_duplicado');
+    }
 
     const snHash =
         payload.senha && String(payload.senha).trim()
@@ -96,9 +213,12 @@ async function criarUsuario(pool, deps, payload, opts = {}) {
     await transaction.begin();
     try {
         const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
+        const temAtivo = await deps.usuariosTemAtivo(pool);
+        const colsAtivo = temAtivo ? ', ativo' : '';
+        const valsAtivo = temAtivo ? ', 1' : '';
         const sqlInsert = temPrecisa
-            ? 'INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma, precisa_alterar_senha) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma, 1)'
-            : 'INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma)';
+            ? `INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma, precisa_alterar_senha${colsAtivo}) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma, 1${valsAtivo})`
+            : `INSERT INTO Usuarios (nome, ra, email, senha, tipo, id_turma${colsAtivo}) OUTPUT INSERTED.id VALUES (@nome, @ra, @email, @senha, @tipo, @id_turma${valsAtivo})`;
 
         const result = await new sql.Request(transaction)
             .input('nome', sql.NVarChar, grava.nome)
@@ -209,18 +329,82 @@ async function atualizarUsuario(pool, deps, userId, payload) {
     }
 }
 
+async function inativarUsuario(pool, deps, userId) {
+    const temAtivo = await deps.usuariosTemAtivo(pool);
+    if (!temAtivo) {
+        throw erroValidacao('Recurso de inativação indisponível. Execute a migração de usuário ativo.', 'ativo_indisponivel');
+    }
+    const result = await pool
+        .request()
+        .input('id', sql.Int, userId)
+        .query('UPDATE Usuarios SET ativo = 0 WHERE id = @id AND ativo = 1');
+    if (!result.rowsAffected[0]) {
+        const e = new Error('Usuário não encontrado ou já está inativo.');
+        e.statusHttp = 404;
+        throw e;
+    }
+    return { userId };
+}
+
+/** Reativa cadastro existente sem alterar nome, RA ou vínculos. */
+async function reativarUsuarioPorId(pool, deps, userId) {
+    const { dp, SENHA_PADRAO, usuariosTemPrecisaAlterarSenha } = deps;
+    const temAtivo = await deps.usuariosTemAtivo(pool);
+    if (!temAtivo) {
+        throw erroValidacao('Recurso de reativação indisponível. Execute a migração de usuário ativo.', 'ativo_indisponivel');
+    }
+
+    const row = await pool.request().input('id', sql.Int, userId).query(`
+        SELECT id, nome, ra, email, tipo, ativo FROM Usuarios WHERE id = @id
+    `);
+    if (!row.recordset.length) {
+        const e = new Error('Usuário não encontrado.');
+        e.statusHttp = 404;
+        throw e;
+    }
+    const u = row.recordset[0];
+    if (u.ativo !== false && u.ativo !== 0) {
+        throw erroValidacao('Este usuário já está ativo.', 'usuario_ja_ativo');
+    }
+
+    const snHash = await dp.hashSenha(SENHA_PADRAO);
+    const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
+    const setPrecisa = temPrecisa ? ', precisa_alterar_senha = 1' : '';
+
+    await pool
+        .request()
+        .input('id', sql.Int, userId)
+        .input('senha', sql.VarChar, snHash)
+        .query(`
+            UPDATE Usuarios
+            SET ativo = 1, senha = @senha${setPrecisa}
+            WHERE id = @id
+        `);
+
+    return {
+        userId,
+        nome: u.nome,
+        ra: u.ra,
+        tipo: u.tipo,
+        email: u.email,
+    };
+}
+
 async function listarUsuarios(pool, deps) {
     const { dp, usuarioSemSenha, usuariosTemPrecisaAlterarSenha } = deps;
     const temPrecisa = await usuariosTemPrecisaAlterarSenha(pool);
+    const { selectAtivo, temAtivo } = await colunaAtivoSql(deps, pool);
     const colPrecisa = temPrecisa ? 'u.precisa_alterar_senha' : 'CAST(0 AS BIT) AS precisa_alterar_senha';
+    const orderAtivo = temAtivo ? 'u.ativo DESC, ' : '';
     const result = await pool.request().query(`
         SELECT u.id, u.nome, u.ra, u.email, u.tipo, u.id_turma,
                ${colPrecisa},
+               ${selectAtivo},
                t.nome_turma AS nome_turma_aluno,
                t.periodo AS turno_aluno
         FROM Usuarios u
         LEFT JOIN Turmas t ON u.id_turma = t.id
-        ORDER BY u.tipo ASC, u.nome ASC
+        ORDER BY ${orderAtivo}u.tipo ASC, u.nome ASC
     `);
 
     const lista = await Promise.all(
@@ -232,15 +416,16 @@ async function listarUsuarios(pool, deps) {
                     .input('userId', sql.Int, u.id)
                     .query('SELECT id_turma FROM Professor_Turmas WHERE id_usuario = @userId');
                 const ids = resTurmas.recordset.map((r) => r.id_turma);
-                return {
-                    ...base,
-                    turmas_ids: ids,
-                    turmas_vinc: ids,
-                    nome_turma: ids.length > 0 ? `Gestor de ${ids.length} turmas` : 'Sem Turmas',
-                    turno_usuario: '-',
-                    precisa_alterar_senha: Boolean(u.precisa_alterar_senha),
-                };
-            }
+            return {
+                ...base,
+                turmas_ids: ids,
+                turmas_vinc: ids,
+                nome_turma: ids.length > 0 ? `Gestor de ${ids.length} turmas` : 'Sem Turmas',
+                turno_usuario: '-',
+                precisa_alterar_senha: Boolean(u.precisa_alterar_senha),
+                ativo: u.ativo !== false && u.ativo !== 0,
+            };
+        }
             return {
                 ...base,
                 turmas_ids: [],
@@ -248,6 +433,7 @@ async function listarUsuarios(pool, deps) {
                 nome_turma: u.nome_turma_aluno || 'Sem Vínculo',
                 turno_usuario: u.turno_aluno || '-',
                 precisa_alterar_senha: Boolean(u.precisa_alterar_senha),
+                ativo: u.ativo !== false && u.ativo !== 0,
             };
         }),
     );
@@ -412,6 +598,9 @@ module.exports = {
     normalizarPayloadUsuario,
     validarPayloadUsuario,
     criarUsuario,
+    reativarUsuario,
+    reativarUsuarioPorId,
+    inativarUsuario,
     atualizarUsuario,
     listarUsuarios,
     listarPendencias,

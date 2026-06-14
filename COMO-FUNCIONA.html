@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>UniCheck — Como funciona (TCC)</title>
+  <style>@page {
+  size: A4;
+  margin: 22mm 18mm 24mm 18mm;
+}
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.45;
+  color: #1a1a1a;
+  max-width: 100%;
+}
+h1 {
+  font-size: 20pt;
+  color: #1a4371;
+  border-bottom: 2px solid #1a4371;
+  padding-bottom: 8px;
+  page-break-after: avoid;
+}
+h2 {
+  font-size: 14pt;
+  color: #1a4371;
+  margin-top: 1.4em;
+  page-break-after: avoid;
+}
+h3 {
+  font-size: 11.5pt;
+  color: #333;
+  page-break-after: avoid;
+}
+code {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 9pt;
+  background: #f4f6f8;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+pre {
+  background: #f4f6f8;
+  border: 1px solid #dde3ea;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 8.5pt;
+  line-height: 1.35;
+  overflow-x: auto;
+  page-break-inside: avoid;
+}
+pre code {
+  background: none;
+  padding: 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 9.5pt;
+  margin: 10px 0;
+  page-break-inside: avoid;
+}
+th, td {
+  border: 1px solid #ccc;
+  padding: 6px 8px;
+  text-align: left;
+}
+th {
+  background: #e8eef5;
+  color: #1a4371;
+}
+blockquote {
+  border-left: 4px solid #f9a825;
+  margin: 12px 0;
+  padding: 4px 12px;
+  color: #444;
+  background: #fffbf0;
+}
+hr {
+  border: none;
+  border-top: 1px solid #ccc;
+  margin: 24px 0;
+}
+ul, ol {
+  padding-left: 1.4em;
+}
+a {
+  color: #1a4371;
+}
+/* Mermaid não renderiza no PDF simples — blocos ficam como código; ok para estudo */
+
+  @media print {
+    body { font-size: 10pt; }
+    h1, h2, h3 { page-break-after: avoid; }
+    pre, table { page-break-inside: avoid; }
+  }
+  .print-hint {
+    background: #e8f4fc; border: 1px solid #1a4371; padding: 12px 16px;
+    border-radius: 8px; margin-bottom: 24px; font-size: 10pt;
+  }
+  @media print { .print-hint { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="print-hint">
+    <strong>Salvar como PDF:</strong> pressione <kbd>Ctrl+P</kbd> (ou Arquivo → Imprimir),
+    destino <em>Salvar como PDF</em>, margens padrão, gráficos de fundo ativados.
+  </div>
+  <h1 id="unicheck--documentação-técnica-para-estudo-tcc">UniCheck — Documentação técnica para estudo (TCC)</h1>
+<p><strong>Sistema de gestão acadêmica e correção automática de provas objetivas (OMR)</strong><br>Versão do documento: junho/2026 · Stack: React Native (Expo) + Node.js (Express) + Microsoft SQL Server</p>
+<hr>
+<h2 id="sumário">Sumário</h2>
+<ol>
+<li><a href="#1-introdu%C3%A7%C3%A3o-e-objetivos-do-sistema">Introdução e objetivos do sistema</a></li>
+<li><a href="#2-arquitetura-em-camadas">Arquitetura em camadas</a></li>
+<li><a href="#3-estrutura-do-reposit%C3%B3rio">Estrutura do repositório</a></li>
+<li><a href="#4-modelo-de-dados-banco-sql-server">Modelo de dados (banco SQL Server)</a></li>
+<li><a href="#5-perfis-de-usu%C3%A1rio-e-fluxos-principais">Perfis de usuário e fluxos principais</a></li>
+<li><a href="#6-api-rest--vis%C3%A3o-geral">API REST — visão geral</a></li>
+<li><a href="#7-autentica%C3%A7%C3%A3o-senhas-inativa%C3%A7%C3%A3o-e-lgpd">Autenticação, senhas, inativação e LGPD</a></li>
+<li><a href="#8-criptografia-de-dados-pessoais-pii">Criptografia de dados pessoais (PII)</a></li>
+<li><a href="#9-fuso-hor%C3%A1rio-e-datas">Fuso horário e datas</a></li>
+<li><a href="#10-painel-administrador-gr%C3%A1ficos-relat%C3%B3rios-e-auditoria">Painel administrador, gráficos, relatórios e auditoria</a></li>
+<li><a href="#11-turmas-mat%C3%A9rias-e-grade-curricular">Turmas, matérias e grade curricular</a></li>
+<li><a href="#12-provas-capa-omr-e-pdf">Provas, capa OMR e PDF</a></li>
+<li><a href="#13-corre%C3%A7%C3%A3o-omr-optical-mark-recognition">Correção OMR (Optical Mark Recognition)</a></li>
+<li><a href="#14-banco-de-quest%C3%B5es-e-materiais">Banco de questões e materiais</a></li>
+<li><a href="#15-agenda-trabalhos-e-boletim">Agenda, trabalhos e boletim</a></li>
+<li><a href="#16-aplicativo-m%C3%B3vel-react-native">Aplicativo móvel (React Native)</a></li>
+<li><a href="#17-e-mail-e-recupera%C3%A7%C3%A3o-de-senha">E-mail e recuperação de senha</a></li>
+<li><a href="#18-migra%C3%A7%C3%B5es-e-scripts-de-manuten%C3%A7%C3%A3o">Migrações e scripts de manutenção</a></li>
+<li><a href="#19-seguran%C3%A7a--resumo-para-o-tcc">Segurança — resumo para o TCC</a></li>
+<li><a href="#20-gloss%C3%A1rio">Glossário</a></li>
+<li><a href="#21-refer%C3%AAncia-r%C3%A1pida-de-arquivos">Referência rápida de arquivos</a></li>
+</ol>
+<hr>
+<h2 id="1-introdução-e-objetivos-do-sistema">1. Introdução e objetivos do sistema</h2>
+<p>O <strong>UniCheck</strong> é uma solução voltada ao ambiente acadêmico (ex.: Fatec) que integra:</p>
+<ul>
+<li><strong>Cadastro e gestão</strong> de alunos, professores, turmas e matérias;</li>
+<li><strong>Criação de provas</strong> com questões de múltipla escolha (A–E), inclusive com imagens no enunciado;</li>
+<li><strong>Geração de folha de respostas (capa OMR)</strong> para leitura automática por foto;</li>
+<li><strong>Correção automática</strong> comparando marcações do aluno com o gabarito;</li>
+<li><strong>Publicação de notas</strong> e revisão para o aluno (com PDF e figuras);</li>
+<li><strong>Trilha de auditoria</strong> das ações do administrador;</li>
+<li><strong>Indicadores e gráficos</strong> (pizza, torre, linha, barras) e <strong>relatórios PDF</strong> filtrados por período;</li>
+<li><strong>Inativação de usuários</strong> (soft delete) com reativação controlada pelo administrador.</li>
+</ul>
+<p>Do ponto de vista do TCC, o sistema exemplifica uma arquitetura <strong>cliente-servidor</strong> com processamento de imagem no backend, persistência relacional e preocupações de <strong>privacidade</strong> (criptografia de PII) e <strong>rastreabilidade</strong> (logs de admin).</p>
+<hr>
+<h2 id="2-arquitetura-em-camadas">2. Arquitetura em camadas</h2>
+<pre><code class="language-mermaid">flowchart TB
+    subgraph cliente[&quot;Camada de apresentação&quot;]
+        APP[&quot;app-unichek\nExpo / React Native&quot;]
+    end
+    subgraph servidor[&quot;Camada de aplicação&quot;]
+        API[&quot;api-unichek\nExpress.js&quot;]
+        OMR[&quot;omrDemo.js\nanálise de imagem&quot;]
+        HTML[&quot;capaProvaHtml.js\nPDF via HTML&quot;]
+        DP[&quot;dataProtection.js\nPII + senhas&quot;]
+    end
+    subgraph dados[&quot;Camada de dados&quot;]
+        SQL[&quot;SQL Server\nUnichek&quot;]
+    end
+    subgraph externos[&quot;Serviços externos&quot;]
+        SMTP[&quot;Gmail SMTP\ne-mail transacional&quot;]
+    end
+    APP --&gt;|&quot;HTTP/JSON\nporta 3000&quot;| API
+    API --&gt; OMR
+    API --&gt; HTML
+    API --&gt; DP
+    API --&gt; SQL
+    API --&gt; SMTP
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Camada</th>
+<th>Tecnologia</th>
+<th>Responsabilidade</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Cliente</td>
+<td>React Native + Expo</td>
+<td>UI, câmera, impressão PDF local</td>
+</tr>
+<tr>
+<td>API</td>
+<td>Node.js 22+ / Express 5</td>
+<td>Regras de negócio, segurança, OMR</td>
+</tr>
+<tr>
+<td>Dados</td>
+<td>SQL Server (Somee ou local)</td>
+<td>Persistência, integridade referencial</td>
+</tr>
+<tr>
+<td>Config</td>
+<td><code>.env</code> (não versionado)</td>
+<td>Chave AES, credenciais SMTP</td>
+</tr>
+</tbody></table>
+<p><strong>Comunicação:</strong> o app não acessa o banco diretamente. Toda operação passa pela API, que valida perfil (<code>tipo</code>: <code>aluno</code>, <code>professor</code>, <code>admin</code>) implicitamente pelas rotas (ex.: <code>/professor/:id/...</code>).</p>
+<hr>
+<h2 id="3-estrutura-do-repositório">3. Estrutura do repositório</h2>
+<pre><code>UniCheck/
+├── app-unichek/          # Aplicativo móvel
+│   ├── App.js            # Navegação por estado (sem React Navigation em árvore única)
+│   ├── src/
+│   │   ├── config/api.js # URL base da API (IP da máquina do servidor)
+│   │   ├── screens/      # Telas por perfil (Admin, Professor, Aluno, Home)
+│   │   ├── components/   # AppButton, AdminGraficos, Error boundary, preview OMR
+│   │   ├── hooks/        # useHardwareBack, useEdgeToEdgeScreen
+│   │   └── utils/        # fetchJson, relatorioAdminHtml, nomeArquivoPdf
+│   └── package.json
+├── api-unichek/          # Backend
+│   ├── index.js          # Entry → src/index.js
+│   ├── sql/
+│   │   ├── migrations/   # Evolução do schema
+│   │   └── schema/       # setup_banco.sql
+│   ├── scripts/
+│   │   ├── migrations/   # npm run migrate-*
+│   │   └── seeds/        # Dados demo / turma piloto
+│   └── src/
+│       ├── index.js      # Rotas professor, aluno, login
+│       ├── routes/adminRoutes.js
+│       ├── services/     # admin, audit, analytics, relatorio, email, crypto, PII
+│       └── lib/          # omrDemo, capaProvaHtml, dateTimeBr
+├── setup_banco.sql       # Schema inicial exportado
+├── COMO-FUNCIONA.md      # Este documento
+└── documentação/         # Scripts auxiliares (PDF, etc.)
+</code></pre>
+<hr>
+<h2 id="4-modelo-de-dados-banco-sql-server">4. Modelo de dados (banco SQL Server)</h2>
+<h3 id="41-núcleo-acadêmico">4.1 Núcleo acadêmico</h3>
+<table>
+<thead>
+<tr>
+<th>Tabela</th>
+<th>Descrição</th>
+<th>Relacionamentos principais</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Usuarios</code></td>
+<td>Alunos, professores, admins</td>
+<td><code>id_turma</code> (aluno), RA + tipo; <strong><code>ativo</code></strong> (1 = ativo, 0 = inativo)</td>
+</tr>
+<tr>
+<td><code>Turmas</code></td>
+<td>Turmas/semestres (<code>nome_turma</code>, <code>periodo</code>)</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>Materias</code></td>
+<td>Disciplinas</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>Professor_Turmas</code></td>
+<td>N:N professor ↔ turma</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>Materia_Turmas</code></td>
+<td>N:N matéria ↔ turma</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>Materia_Professores</code></td>
+<td>N:N matéria ↔ professor</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<h3 id="42-provas-e-correção">4.2 Provas e correção</h3>
+<table>
+<thead>
+<tr>
+<th>Tabela</th>
+<th>Descrição</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Provas</code></td>
+<td>Cabeçalho: título, professor, matéria, turma, <code>dt_criacao</code>, <strong><code>data_prova</code></strong> (DATE)</td>
+</tr>
+<tr>
+<td><code>Questoes_Prova</code></td>
+<td>Enunciado, opções A–E, gabarito, <code>imagem</code> opcional</td>
+</tr>
+<tr>
+<td><code>Correcoes_Prova_Omr</code></td>
+<td>Nota, foto da folha, <code>detalhes_json</code> (questão a questão)</td>
+</tr>
+<tr>
+<td><code>Questoes_Banco</code></td>
+<td>Repositório reutilizável de questões por matéria</td>
+</tr>
+</tbody></table>
+<h3 id="43-operacional">4.3 Operacional</h3>
+<table>
+<thead>
+<tr>
+<th>Tabela</th>
+<th>Descrição</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>SolicitacoesAcesso</code></td>
+<td>Pedidos de cadastro (pendente/aprovado/rejeitado)</td>
+</tr>
+<tr>
+<td><code>SolicitacoesSenha</code></td>
+<td>Reset de senha com código por e-mail</td>
+</tr>
+<tr>
+<td><code>Audit_Log</code></td>
+<td>Auditoria administrativa</td>
+</tr>
+<tr>
+<td><code>Turma_Materiais</code></td>
+<td>Arquivos publicados na turma</td>
+</tr>
+<tr>
+<td><code>Trabalhos_Notas</code></td>
+<td>Notas de trabalhos avulsos</td>
+</tr>
+<tr>
+<td><code>Grade_Curricular_Config</code> / <code>Grade_Curricular_Conteudos</code></td>
+<td>Grade por turma</td>
+</tr>
+<tr>
+<td><code>Agenda_Eventos</code> / <code>Agenda_Atividade_Respostas</code></td>
+<td>Calendário e atividades online</td>
+</tr>
+</tbody></table>
+<h3 id="44-diagrama-simplificado-provas">4.4 Diagrama simplificado (provas)</h3>
+<pre><code class="language-mermaid">erDiagram
+    Usuarios ||--o{ Provas : &quot;id_professor&quot;
+    Turmas ||--o{ Provas : &quot;id_turma&quot;
+    Materias ||--o{ Provas : &quot;id_materia&quot;
+    Provas ||--|{ Questoes_Prova : &quot;id_prova&quot;
+    Provas ||--o{ Correcoes_Prova_Omr : &quot;id_prova&quot;
+    Usuarios ||--o{ Correcoes_Prova_Omr : &quot;id_aluno&quot;
+</code></pre>
+<hr>
+<h2 id="5-perfis-de-usuário-e-fluxos-principais">5. Perfis de usuário e fluxos principais</h2>
+<h3 id="51-administrador">5.1 Administrador</h3>
+<ol>
+<li>Login (<code>POST /login</code>, <code>tipo: admin</code>);</li>
+<li>Dashboard com contadores (<code>GET /admin/dashboard-resumo</code>), incluindo <strong>usuários inativos</strong>;</li>
+<li>Gerencia usuários (<strong>inativar</strong> / <strong>reativar</strong> / excluir permanentemente), turmas, matérias, grade, solicitações;</li>
+<li><strong>Indicadores e gráficos</strong> (<code>GET /admin/dashboard-graficos</code>) — comunidade, provas, notas OMR, banco, auditoria;</li>
+<li><strong>Relatório PDF</strong> (<code>GET /admin/relatorio</code>) — escopo geral ou por área, filtro por dia/mês/ano/intervalo;</li>
+<li>Consulta auditoria (<code>GET /admin/auditoria-logs</code>).</li>
+</ol>
+<h3 id="52-professor">5.2 Professor</h3>
+<ol>
+<li>Login → home com turmas vinculadas;</li>
+<li>Cria prova, imprime capa/PDF;</li>
+<li>Fotografa folha corrigida → OMR → publica nota;</li>
+<li>Banco de questões, materiais, trabalhos, médias.</li>
+</ol>
+<h3 id="53-aluno">5.3 Aluno</h3>
+<ol>
+<li>Login (ou solicita acesso → admin aprova);</li>
+<li>Vê correções, boletim, materiais, agenda;</li>
+<li>Pode revisar prova corrigida (PDF com gabarito e figuras).</li>
+</ol>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant A as App
+    participant API as API Express
+    participant DB as SQL Server
+    A-&gt;&gt;API: POST /login { ra, senha, tipo }
+    API-&gt;&gt;DB: SELECT Usuarios WHERE ra e tipo
+    API-&gt;&gt;API: bcrypt.compare + descriptografar PII
+    API--&gt;&gt;A: { success, user }
+    A-&gt;&gt;A: Navega HOME_ALUNO / PROFESSOR / DASHBOARD_ADM
+</code></pre>
+<hr>
+<h2 id="6-api-rest--visão-geral">6. API REST — visão geral</h2>
+<ul>
+<li><strong>Base:</strong> <code>http://&lt;IP&gt;:3000</code> (configurado em <code>app-unichek/src/config/api.js</code>);</li>
+<li><strong>Formato:</strong> JSON (<code>Content-Type: application/json</code>), exceto upload OMR (<code>multipart/form-data</code>);</li>
+<li><strong>Padrão de resposta:</strong> <code>{ success: true|false, message?, ...dados }</code>;</li>
+<li><strong>CORS:</strong> habilitado para desenvolvimento mobile.</li>
+</ul>
+<h3 id="grupos-de-rotas-amostra">Grupos de rotas (amostra)</h3>
+<table>
+<thead>
+<tr>
+<th>Prefixo</th>
+<th>Exemplos</th>
+<th>Perfil</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>/login</code>, <code>/auth/*</code></td>
+<td>Login, troca de senha</td>
+<td>Todos</td>
+</tr>
+<tr>
+<td><code>/admin/*</code></td>
+<td>Usuários, turmas, gráficos, relatório, auditoria</td>
+<td>Admin</td>
+</tr>
+<tr>
+<td><code>/professor/:pid/*</code></td>
+<td>Provas, OMR, materiais</td>
+<td>Professor</td>
+</tr>
+<tr>
+<td><code>/aluno/:aid/*</code></td>
+<td>Correções, boletim</td>
+<td>Aluno</td>
+</tr>
+<tr>
+<td><code>/solicitar-acesso</code></td>
+<td>Cadastro pendente</td>
+<td>Público</td>
+</tr>
+<tr>
+<td><code>/recuperar-senha/*</code></td>
+<td>Código por e-mail</td>
+<td>Público</td>
+</tr>
+</tbody></table>
+<p>O arquivo <code>index.js</code> concentra rotas de professor/aluno; <code>adminRoutes.js</code> registra rotas administrativas via <code>registerAdminRoutes(app, deps)</code>.</p>
+<hr>
+<h2 id="7-autenticação-senhas-inativação-e-lgpd">7. Autenticação, senhas, inativação e LGPD</h2>
+<h3 id="71-fluxo-de-login">7.1 Fluxo de login</h3>
+<pre><code class="language-javascript">// api-unichek/src/index.js — simplificado
+async function autenticarUsuarioPorRa(pool, ra, senha, tipo) {
+    const result = await pool.request()
+        .input(&#39;ra&#39;, sql.VarChar, ra)
+        .input(&#39;tipo&#39;, sql.VarChar, tipo)
+        .query(`SELECT id, nome, ra, email, tipo, senha, ativo, ... FROM Usuarios
+                WHERE ra = @ra AND LOWER(tipo) = LOWER(@tipo)`);
+    if (!result.recordset.length) return { status: &#39;invalido&#39; };
+    const row = result.recordset[0];
+    const ok = await dp.verificarSenha(senha, row.senha);
+    if (!ok) return { status: &#39;invalido&#39; };
+    if (row.ativo === 0) return { status: &#39;inativo&#39; };
+    // Migra senha legada em texto para bcrypt no primeiro login
+    const novoHash = await dp.hashSenhaSeNecessario(senha, row.senha);
+    if (novoHash) { /* UPDATE senha */ }
+    return { status: &#39;ok&#39;, row };
+}
+</code></pre>
+<p><strong>Resposta quando a conta está inativa</strong> (<code>codigo: usuario_inativo</code>):</p>
+<pre><code class="language-json">{
+  &quot;success&quot;: false,
+  &quot;codigo&quot;: &quot;usuario_inativo&quot;,
+  &quot;message&quot;: &quot;Sua conta está inativa. Na tela inicial, use \&quot;Solicitar acesso\&quot; para pedir reativação ao administrador.&quot;
+}
+</code></pre>
+<h3 id="72-inativação-e-reativação-de-usuários-junho2026">7.2 Inativação e reativação de usuários (junho/2026)</h3>
+<table>
+<thead>
+<tr>
+<th>Ação</th>
+<th>Rota</th>
+<th>Comportamento</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Inativar</td>
+<td><code>POST /admin/usuarios/:id/inativar</code></td>
+<td><code>ativo = 0</code>; usuário não faz login</td>
+</tr>
+<tr>
+<td>Reativar</td>
+<td><code>POST /admin/usuarios/:id/reativar</code></td>
+<td><code>ativo = 1</code>; senha volta para <code>1234</code> + troca obrigatória</td>
+</tr>
+<tr>
+<td>Excluir</td>
+<td><code>DELETE /admin/usuarios/:id</code></td>
+<td>Só permitido se <strong>já inativo</strong>; remove dependências e registro</td>
+</tr>
+<tr>
+<td>Cadastro com RA existente inativo</td>
+<td><code>POST /admin/usuarios</code></td>
+<td><strong>Reativa</strong> o cadastro antigo em vez de duplicar</td>
+</tr>
+</tbody></table>
+<p>Coluna SQL: <code>Usuarios.ativo BIT NOT NULL DEFAULT 1</code> — migração <code>npm run migrate-usuario-ativo</code>.</p>
+<pre><code class="language-mermaid">flowchart LR
+    A[Usuário ativo] --&gt;|Inativar| B[ativo = 0]
+    B --&gt;|Login| C[App avisa: Solicitar acesso]
+    B --&gt;|Admin reativar| D[ativo = 1, senha 1234]
+    B --&gt;|Admin cadastra mesmo RA| D
+    B --&gt;|Excluir permanente| E[DELETE]
+</code></pre>
+<h3 id="73-armazenamento-de-senha">7.3 Armazenamento de senha</h3>
+<ul>
+<li><strong>Algoritmo:</strong> bcrypt, 12 rounds (<code>passwordService.js</code>);</li>
+<li><strong>Prefixo no banco:</strong> <code>$2a$</code>, <code>$2b$</code> ou <code>$2y$</code>;</li>
+<li><strong>Senha inicial</strong> (cadastro admin): <code>1234</code> + flag <code>precisa_alterar_senha = 1</code>;</li>
+<li><strong>Compatibilidade:</strong> senhas antigas em texto puro ainda validam uma vez e são regravadas com hash.</li>
+</ul>
+<h3 id="74-requisitos-da-senha-escolhida-pelo-usuário">7.4 Requisitos da senha escolhida pelo usuário</h3>
+<table>
+<thead>
+<tr>
+<th>Regra</th>
+<th>Implementação</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Mínimo 8 caracteres</td>
+<td><code>validarSenhaRequisitos()</code></td>
+</tr>
+<tr>
+<td>Pelo menos 1 letra</td>
+<td>regex <code>/[a-zA-Z]/</code></td>
+</tr>
+<tr>
+<td>Pelo menos 1 número</td>
+<td>regex <code>/[0-9]/</code></td>
+</tr>
+</tbody></table>
+<p>Rotas que exigem requisitos: <code>POST /auth/definir-nova-senha-obrigatoria</code>, senha nova no <code>PUT /admin/usuarios/:id</code> (se informada).</p>
+<p><code>GET /auth/requisitos-senha</code> retorna a mensagem para exibir no app.</p>
+<h3 id="75-edição-de-usuário-sem-corromper-a-senha">7.5 Edição de usuário sem corromper a senha</h3>
+<p>Problema corrigido: um único <code>UPDATE</code> com <code>ISNULL(@senha, senha)</code> podia falhar se o driver enviasse string vazia.</p>
+<p><strong>Solução atual</strong> (<code>adminService.js</code>):</p>
+<ol>
+<li><code>UPDATE</code> apenas de nome, RA, e-mail, tipo, turma;</li>
+<li>Se o admin digitou nova senha → segundo <code>UPDATE</code> só da coluna <code>senha</code>.</li>
+</ol>
+<pre><code class="language-javascript">await new sql.Request(transaction)
+    .input(&#39;nome&#39;, sql.NVarChar, grava.nome)
+    // ... demais campos, SEM senha
+    .query(`UPDATE Usuarios SET nome=@nome, ra=@ra, email=@email, ... WHERE id=@id`);
+
+if (senhaNovaHash) {
+    await new sql.Request(transaction)
+        .input(&#39;senha&#39;, sql.VarChar, senhaNovaHash)
+        .query(`UPDATE Usuarios SET senha=@senha, precisa_alterar_senha=0 WHERE id=@id`);
+}
+</code></pre>
+<hr>
+<h2 id="8-criptografia-de-dados-pessoais-pii">8. Criptografia de dados pessoais (PII)</h2>
+<h3 id="81-o-que-é-criptografado">8.1 O que é criptografado</h3>
+<table>
+<thead>
+<tr>
+<th>Campo</th>
+<th>Tabela</th>
+<th>Algoritmo</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>nome</code></td>
+<td><code>Usuarios</code>, <code>SolicitacoesAcesso</code></td>
+<td>AES-256-GCM</td>
+</tr>
+<tr>
+<td><code>email</code></td>
+<td>idem</td>
+<td>AES-256-GCM</td>
+</tr>
+<tr>
+<td><code>codigo_verificacao</code></td>
+<td><code>SolicitacoesSenha</code></td>
+<td>AES-256-GCM</td>
+</tr>
+</tbody></table>
+<p><strong>Não criptografado:</strong> <code>ra</code> (usado em login), <code>senha</code> (hash bcrypt), conteúdo de provas.</p>
+<h3 id="82-formato-no-banco">8.2 Formato no banco</h3>
+<pre><code>enc:v1:&lt;base64(iv_12_bytes + tag_16_bytes + ciphertext)&gt;
+</code></pre>
+<p>Implementação: <code>api-unichek/cryptoService.js</code><br>Chave: variável de ambiente <code>DATA_ENCRYPTION_KEY</code> (32 bytes em Base64).</p>
+<h3 id="83-camada-de-aplicação">8.3 Camada de aplicação</h3>
+<pre><code class="language-javascript">// api-unichek/dataProtection.js
+function descriptografarUsuario(row) {
+    return {
+        ...row,
+        nome: crypto.descriptografarCampoSeguro(row.nome, fallbackNome),
+        email: crypto.descriptografarCampoSeguro(row.email, &#39;&#39;),
+    };
+}
+
+function prepararUsuarioParaBanco({ nome, email, ... }) {
+    return {
+        nome: criptografarPiiParaBanco(nome), // não duplica enc:v1
+        email: email ? criptografarPiiParaBanco(email) : null,
+    };
+}
+</code></pre>
+<p><strong>Regra de ouro para o TCC:</strong> o banco guarda ciphertext; <strong>somente a API</strong> descriptografa antes de enviar JSON ao app ou montar HTML do PDF.</p>
+<h3 id="84-pdf-da-prova">8.4 PDF da prova</h3>
+<pre><code class="language-javascript">// Rota pdf-completo / capa
+const row = dp.descriptografarCamposPii(cab.recordset[0]);
+const html = montarHtmlProvaCompleta({
+    professorNome: row.nome_professor, // legível no PDF
+    ...
+});
+</code></pre>
+<hr>
+<h2 id="9-fuso-horário-e-datas">9. Fuso horário e datas</h2>
+<p>Servidores em nuvem (ex.: Somee) costumam gravar <code>GETDATE()</code> em <strong>UTC</strong>. Exibir com <code>new Date()</code> no Node sem fuso gera erro de <strong>2–3 horas</strong> para o Brasil.</p>
+<p><strong>Módulo:</strong> <code>dateTimeBr.js</code> — fuso <code>America/Sao_Paulo</code>.</p>
+<pre><code class="language-javascript">function parseDataSql(val) {
+    // String &quot;2026-05-19 22:00:00&quot; → interpretada como horário de Brasília
+    return new Date(`${y}-${mo}-${d}T${h}:${mi}:${se}-03:00`);
+}
+
+function formatarDataHoraBr(val) {
+    return new Intl.DateTimeFormat(&#39;pt-BR&#39;, {
+        timeZone: &#39;America/Sao_Paulo&#39;,
+        day: &#39;2-digit&#39;, month: &#39;2-digit&#39;, year: &#39;numeric&#39;,
+        hour: &#39;2-digit&#39;, minute: &#39;2-digit&#39;,
+    }).format(parseDataSql(val));
+}
+</code></pre>
+<p><strong>Usos:</strong> capa da prova, auditoria, prazo de substituição de correção OMR (<code>mesmoDiaBr</code>).</p>
+<p><strong>Coluna SQL DATE (<code>data_prova</code>):</strong> o driver devolve meia-noite UTC; usar <code>formatarDataSqlSomenteData</code> / <code>extrairIsoDataSql</code> para <strong>não exibir 1 dia a menos</strong> no PDF.</p>
+<hr>
+<h2 id="10-painel-administrador-gráficos-relatórios-e-auditoria">10. Painel administrador, gráficos, relatórios e auditoria</h2>
+<h3 id="101-indicadores-e-gráficos-graficosadminjs">10.1 Indicadores e gráficos (<code>GraficosAdmin.js</code>)</h3>
+<ul>
+<li><strong>Rota:</strong> <code>GET /admin/dashboard-graficos</code> → <code>adminAnalyticsService.js</code>;</li>
+<li><strong>Tipos:</strong> pizza/rosca (SVG via <code>react-native-svg</code>), torre, linha, barras horizontais;</li>
+<li><strong>KPIs:</strong> média geral OMR, correções, questões no banco, <strong>usuários inativos</strong>;</li>
+<li>Contagens de usuários consideram apenas <code>ativo = 1</code>.</li>
+</ul>
+<h3 id="102-relatório-pdf-administrativo">10.2 Relatório PDF administrativo</h3>
+<ul>
+<li><strong>Rota:</strong> <code>GET /admin/relatorio?escopo=&amp;periodo=&amp;...</code>;</li>
+<li><strong>Escopos:</strong> geral, usuarios, provas, notas, agenda, auditoria, conteudo;</li>
+<li><strong>Períodos:</strong> todo histórico, hoje, dia, mês, ano, intervalo customizado;</li>
+<li>App monta HTML (<code>relatorioAdminHtml.js</code>) e exporta com <code>expo-print</code> + <code>expo-sharing</code>.</li>
+</ul>
+<h3 id="103-tabela-audit_log">10.3 Tabela <code>Audit_Log</code></h3>
+<table>
+<thead>
+<tr>
+<th>Coluna</th>
+<th>Significado</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>categoria</code></td>
+<td><code>usuario</code>, <code>turma</code>, <code>materia</code>, <code>solicitacao</code>, <code>material</code></td>
+</tr>
+<tr>
+<td><code>acao</code></td>
+<td><code>cadastro</code>, <code>atualizacao</code>, <code>exclusao</code>, <code>membros_alunos</code>, etc.</td>
+</tr>
+<tr>
+<td><code>descricao</code></td>
+<td>Texto legível para o admin</td>
+</tr>
+<tr>
+<td><code>detalhes_json</code></td>
+<td>Payload extra (IDs, flags)</td>
+</tr>
+<tr>
+<td><code>nome_executor</code></td>
+<td>Quem executou (do request ou fallback)</td>
+</tr>
+<tr>
+<td><code>dt_evento</code></td>
+<td>Data/hora do evento</td>
+</tr>
+</tbody></table>
+<h3 id="104-registro-de-evento">10.4 Registro de evento</h3>
+<pre><code class="language-javascript">// api-unichek/auditService.js
+async function registrarAuditoria(pool, opts) {
+    await pool.request()
+        .input(&#39;cat&#39;, sql.NVarChar(60), opts.categoria)
+        .input(&#39;acao&#39;, sql.NVarChar(80), opts.acao)
+        .input(&#39;desc&#39;, sql.NVarChar(500), opts.descricao)
+        // ...
+        .query(`INSERT INTO dbo.Audit_Log (...)`);
+}
+</code></pre>
+<p>Falha na auditoria <strong>não derruba</strong> a operação principal (try/catch com log).</p>
+<h3 id="105-operações-auditadas-lista-principal">10.5 Operações auditadas (lista principal)</h3>
+<ul>
+<li>CRUD de usuários (<strong>inativação</strong>, <strong>reativação</strong>, exclusão);</li>
+<li>Aprovação/rejeição de solicitação de acesso;</li>
+<li>Redefinição de senha pelo admin;</li>
+<li>CRUD de matérias e turmas (incl. grupo de semestres);</li>
+<li>Atualização de elenco de alunos/professores;</li>
+<li>Grade curricular e ementa PDF;</li>
+<li>Publicação de material (rota professor também registra).</li>
+</ul>
+<hr>
+<h2 id="11-turmas-matérias-e-grade-curricular">11. Turmas, matérias e grade curricular</h2>
+<h3 id="111-turmas-em-grupos">11.1 Turmas em “grupos”</h3>
+<p>Um <strong>curso</strong> pode ter vários registros em <code>Turmas</code>:</p>
+<ul>
+<li>Ex.: <code>Engenharia - Manhã - 1° Semestre</code>, <code>... - 2° Semestre</code>;</li>
+<li>Criação: <code>POST /admin/turmas</code> com <code>semestres: N</code>;</li>
+<li>Edição em lote: <code>PUT /admin/turmas/GRUPO/editar</code>.</li>
+</ul>
+<h3 id="112-vínculo-de-alunos">11.2 Vínculo de alunos</h3>
+<p>Aluno tem <strong>um</strong> <code>id_turma</code> em <code>Usuarios</code>. O elenco do curso inteiro atualiza alunos para o <strong>primeiro semestre</strong> do grupo (<code>PUT /admin/turmas/:id/membros-alunos</code>).</p>
+<h3 id="113-grade-curricular">11.3 Grade curricular</h3>
+<p><code>PUT /admin/grade-curricular/turmas/:idTurma/materias</code>:</p>
+<ul>
+<li>Lista de <code>materias_ids</code>;</li>
+<li>Objeto <code>conteudos</code> por matéria (texto semestre/bimestre, professor, PDF ementa);</li>
+<li>Persistido em <code>Grade_Curricular_Conteudos</code>.</li>
+</ul>
+<hr>
+<h2 id="12-provas-capa-omr-e-pdf">12. Provas, capa OMR e PDF</h2>
+<h3 id="121-nomes-de-arquivo-pdf-junho2026">12.1 Nomes de arquivo PDF (junho/2026)</h3>
+<p>Utilitário <code>nomeArquivoPdf.js</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Documento</th>
+<th>Padrão</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Prova</td>
+<td><code>{titulo}.pdf</code></td>
+</tr>
+<tr>
+<td>Gabarito aluno</td>
+<td><code>Gabarito {titulo} - {nomeAluno}.pdf</code></td>
+</tr>
+<tr>
+<td>Relatório admin</td>
+<td><code>Relatorio UniCheck {escopo} {periodo}.pdf</code></td>
+</tr>
+</tbody></table>
+<h3 id="122-capa-da-prova">12.2 Capa da prova</h3>
+<ul>
+<li>Inclui <strong>nome da turma</strong>, matéria, data, professor e título;</li>
+<li>Logo em Base64 no HTML.</li>
+</ul>
+<h3 id="123-data-da-prova">12.3 Data da prova</h3>
+<ul>
+<li>Campo <strong><code>data_prova</code></strong> na criação da prova (API: <code>AAAA-MM-DD</code>)</li>
+<li>App: máscara <strong>DD-MM-AAAA</strong> com hífens automáticos + seletor de calendário (<code>DateTimePicker</code>)</li>
+<li>Migração: <code>npm run migrate-provas-data-prova</code></li>
+<li>Exibida na capa OMR e no PDF completo</li>
+</ul>
+<hr>
+<h3 id="124-ciclo-de-vida-da-prova-diagrama">12.4 Ciclo de vida da prova (diagrama)</h3>
+<pre><code class="language-mermaid">flowchart TD
+    A[Criar prova + questões] --&gt; B[Gerar capa OMR HTML]
+    B --&gt; C[Imprimir / aplicar prova]
+    C --&gt; D[Aluno marca folha]
+    D --&gt; E[Foto + POST corrigir-omr]
+    E --&gt; F[Nota em Correcoes_Prova_Omr]
+    F --&gt; G[Aluno vê revisão/PDF]
+</code></pre>
+<h3 id="125-capa-omr-capaprovahtmljs">12.5 Capa OMR (<code>capaProvaHtml.js</code>)</h3>
+<ul>
+<li>Campos: matéria, data, nome do professor, título;</li>
+<li>Grade de bolhas A–E × N questões;</li>
+<li>Versão professor: <code>?versao=professor</code> preenche gabarito nas bolhas;</li>
+<li>Logo embutido em Base64 no HTML.</li>
+</ul>
+<h3 id="126-pdf-no-dispositivo">12.6 PDF no dispositivo</h3>
+<p>A API devolve <strong>HTML completo</strong> (<code>text/html</code>), não PDF binário:</p>
+<ol>
+<li><code>GET /professor/:pid/provas/:idProva/pdf-completo</code>;</li>
+<li>App usa <code>expo-print</code> (<code>Print.printToFileAsync</code>) para converter HTML → PDF local.</li>
+</ol>
+<p>Isso evita dependência de headless Chrome no servidor.</p>
+<hr>
+<h2 id="13-correção-omr-optical-mark-recognition">13. Correção OMR (Optical Mark Recognition)</h2>
+<h3 id="131-entrada">13.1 Entrada</h3>
+<ul>
+<li>Imagem JPEG/PNG da folha fotografada;</li>
+<li><code>POST /professor/:pid/provas/:idProva/corrigir-omr</code> (multipart ou Base64);</li>
+<li>Opcional: revisão manual do professor (<code>extras</code>, imagens por questão).</li>
+</ul>
+<h3 id="132-pipeline-omrdemojs">13.2 Pipeline (<code>omrDemo.js</code>)</h3>
+<ol>
+<li><strong>Pré-processamento</strong> com <code>sharp</code> (escala de cinza, contraste);</li>
+<li><strong>Detecção de região</strong> da grade de respostas;</li>
+<li><strong>Amostragem</strong> de escuridão em cada bolha (A–E × linhas);</li>
+<li><strong>Regra de marcação:</strong> uma alternativa = resposta; duas ou mais = <strong>múltipla marcação</strong> (conta como erro);</li>
+<li><strong>Comparação</strong> com <code>Questoes_Prova.alternativa_correta</code>;</li>
+<li><strong>Nota</strong> proporcional (0–10) e gravação em <code>Correcoes_Prova_Omr</code>.</li>
+</ol>
+<h3 id="133-substituição-no-mesmo-dia">13.3 Substituição no mesmo dia</h3>
+<p>Regra de negócio: correção só pode ser <strong>substituída</strong> no mesmo dia civil (Brasília) da publicação — <code>dataCorrecaoPermiteSubstituicaoHoje</code> / <code>mesmoDiaBr</code>.</p>
+<h3 id="134-payload-de-detalhes">13.4 Payload de detalhes</h3>
+<pre><code class="language-json">{
+  &quot;v&quot;: 2,
+  &quot;imagem_pdf_meio&quot;: &quot;data:image/jpeg;base64,...&quot;,
+  &quot;questoes&quot;: [
+    {
+      &quot;ordem&quot;: 1,
+      &quot;marcada&quot;: &quot;B&quot;,
+      &quot;gabarito&quot;: &quot;C&quot;,
+      &quot;acertou&quot;: false,
+      &quot;alerta_multi_marca&quot;: false
+    }
+  ]
+}
+</code></pre>
+<hr>
+<h2 id="14-banco-de-questões-e-materiais">14. Banco de questões e materiais</h2>
+<ul>
+<li><strong><code>Questoes_Banco</code>:</strong> questões reutilizáveis por matéria e professor criador;</li>
+<li><strong>Imagens no enunciado:</strong> colunas <code>imagem</code>, <code>imagem_altura</code> (migração <code>migrate-questoes-imagem</code>);</li>
+<li>Montagem de prova: modo manual, <strong>seleção do banco</strong> ou sorteio;</li>
+<li>Importação/seeds: <code>seed-questoes-banco-enem.js</code>, ENEM;</li>
+<li><strong><code>Turma_Materiais</code>:</strong> upload Base64 (PDF, Office, imagens) vinculado à turma e matéria.</li>
+</ul>
+<hr>
+<h2 id="15-agenda-trabalhos-e-boletim">15. Agenda, trabalhos e boletim</h2>
+<table>
+<thead>
+<tr>
+<th>Funcionalidade</th>
+<th>Tabela / rota</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Eventos calendário</td>
+<td><code>Agenda_Eventos</code></td>
+</tr>
+<tr>
+<td>Respostas atividade online</td>
+<td><code>Agenda_Atividade_Respostas</code></td>
+</tr>
+<tr>
+<td>Trabalhos com nota</td>
+<td><code>Trabalhos_Notas</code></td>
+</tr>
+<tr>
+<td>Boletim aluno</td>
+<td>agrega correções OMR + trabalhos por matéria</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="16-aplicativo-móvel-react-native">16. Aplicativo móvel (React Native)</h2>
+<h3 id="161-navegação">16.1 Navegação</h3>
+<p><code>App.js</code> usa <strong>estado local</strong> <code>telaAtual</code> (string), não React Navigation:</p>
+<pre><code class="language-javascript">const [telaAtual, setTelaAtual] = useState(&#39;HOME&#39;);
+// Ex.: &#39;LOGIN_ALUNO&#39;, &#39;HOME_PROFESSOR&#39;, &#39;CORRIGIR_PROVA&#39;, ...
+</code></pre>
+<p>Vantagem: simplicidade para TCC; desvantagem: sem histórico de pilha nativa.</p>
+<h3 id="162-configuração-da-api">16.2 Configuração da API</h3>
+<pre><code class="language-javascript">// app-unichek/src/config/api.js
+export async function getApiUrl() {
+  return &#39;http://192.168.x.x:3000&#39;; // IP da máquina que roda npm start
+}
+</code></pre>
+<h3 id="163-telas-por-perfil-referência">16.3 Telas por perfil (referência)</h3>
+<table>
+<thead>
+<tr>
+<th>Perfil</th>
+<th>Telas principais</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Admin</td>
+<td><code>DashboardAdmin</code>, <code>GraficosAdmin</code>, <code>GerenciarUsuarios</code>, <code>GerenciarTurmas</code>, <code>GerenciarMaterias</code>, <code>GerenciarGradeCurricular</code>, <code>GerenciarSolicitacoes</code>, <code>LogsAuditoriaAdmin</code></td>
+</tr>
+<tr>
+<td>Professor</td>
+<td><code>HomeProfessor</code>, <code>CriarProvaProfessor</code>, <code>CorrigirProvaProfessor</code>, <code>BancoQuestoesProfessor</code>, <code>MediasTurmasProfessor</code>, ...</td>
+</tr>
+<tr>
+<td>Aluno</td>
+<td><code>HomeAluno</code>, <code>CorrecoesProvaAluno</code>, <code>BoletimAluno</code>, <code>MateriaisAluno</code>, ...</td>
+</tr>
+</tbody></table>
+<h3 id="164-componentes-de-ui-compartilhados-junho2026">16.4 Componentes de UI compartilhados (junho/2026)</h3>
+<table>
+<thead>
+<tr>
+<th>Componente</th>
+<th>Função</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>AppButton</code></td>
+<td>Botão primário, outline, ghost, danger, link</td>
+</tr>
+<tr>
+<td><code>AppNavCard</code></td>
+<td>Card de navegação nos menus (variante <code>featured</code> para destaque)</td>
+</tr>
+<tr>
+<td><code>AppChipButton</code></td>
+<td>Atalhos horizontais compactos</td>
+</tr>
+<tr>
+<td><code>AdminGraficos.js</code></td>
+<td>Painéis, pizza SVG, torre, linha, barras, KPIs</td>
+</tr>
+<tr>
+<td><code>theme/appButtons.js</code></td>
+<td>Estilos compartilhados (radius, sombras leves)</td>
+</tr>
+</tbody></table>
+<h3 id="165-layout-edge-to-edge-e-botão-voltar-android">16.5 Layout edge-to-edge e botão voltar Android</h3>
+<ul>
+<li><strong><code>useEdgeToEdgeScreen</code>:</strong> preenche a status bar com a cor do header em todas as telas;</li>
+<li><strong><code>App.js</code>:</strong> <code>SafeAreaView</code> com <code>edges={[&#39;left&#39;,&#39;right&#39;,&#39;bottom&#39;]}</code> — topo controlado por tela;</li>
+<li><strong><code>useHardwareBack</code>:</strong> botão voltar do Android navega dentro do app (pilha de telas/modais) antes de sair.</li>
+</ul>
+<h3 id="166-login-e-sessão">16.6 Login e sessão</h3>
+<table>
+<thead>
+<tr>
+<th>Recurso</th>
+<th>Implementação</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Salvar login</td>
+<td><code>AsyncStorage</code> — RA por portal (<code>aluno</code>, <code>professor</code>, <code>admin</code>); senha <strong>nunca</strong> salva</td>
+</tr>
+<tr>
+<td>Trocar RA</td>
+<td>Link na tela de login quando RA está salvo</td>
+</tr>
+<tr>
+<td>Sair da conta</td>
+<td><code>Alert.alert</code> de confirmação antes do logout</td>
+</tr>
+<tr>
+<td>Componentes</td>
+<td><code>src/components/LoginCamposAcesso.js</code>, <code>src/utils/savedLogin.js</code></td>
+</tr>
+</tbody></table>
+<h3 id="167-tratamento-de-erros">16.7 Tratamento de erros</h3>
+<p><code>AppErrorBoundary</code> captura exceções React e evita fechamento abrupto do app.</p>
+<hr>
+<h2 id="17-e-mail-e-recuperação-de-senha">17. E-mail e recuperação de senha</h2>
+<h3 id="171-configuração">17.1 Configuração</h3>
+<p>Variáveis em <code>api-unichek/.env</code>: <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>, etc.<br>Serviço: <code>emailService.js</code> (Nodemailer).</p>
+<h3 id="172-fluxo-recuperação-2-etapas">17.2 Fluxo recuperação (2 etapas)</h3>
+<ol>
+<li><code>POST /recuperar-senha/solicitar</code> — valida RA + e-mail, envia código 6 dígitos;</li>
+<li><code>POST /recuperar-senha/confirmar-codigo</code> — valida código;</li>
+<li>Admin redefine para <code>1234</code> em <code>POST /admin/solicitacoes-senha/:id/redefinir</code>.</li>
+</ol>
+<p>Código armazenado criptografado (<code>criptografarCodigoRecuperacao</code>).</p>
+<hr>
+<h2 id="18-migrações-e-scripts-de-manutenção">18. Migrações e scripts de manutenção</h2>
+<table>
+<thead>
+<tr>
+<th>Comando</th>
+<th>Função</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>npm start</code></td>
+<td>Sobe API na porta 3000</td>
+</tr>
+<tr>
+<td><code>npm run migrate-schema-app</code></td>
+<td>Tabelas de provas, correções, etc.</td>
+</tr>
+<tr>
+<td><code>npm run migrate-criptografia-dados</code></td>
+<td>Cifra PII + bcrypt em massa</td>
+</tr>
+<tr>
+<td><code>npm run migrate-auditoria</code></td>
+<td>Cria <code>Audit_Log</code></td>
+</tr>
+<tr>
+<td><code>npm run migrate-correcoes-criado-em</code></td>
+<td>Coluna <code>criado_em</code> em correções</td>
+</tr>
+<tr>
+<td><code>npm run migrate-provas-data-prova</code></td>
+<td>Coluna <code>data_prova</code> em Provas</td>
+</tr>
+<tr>
+<td><code>npm run migrate-usuario-ativo</code></td>
+<td>Coluna <code>ativo</code> em Usuarios</td>
+</tr>
+<tr>
+<td><code>npm run migrate-questoes-imagem</code></td>
+<td>Imagens em questões do banco/prova</td>
+</tr>
+<tr>
+<td><code>npm run seed:turma-sidnei</code></td>
+<td>Turma piloto Estrutura de Dados</td>
+</tr>
+</tbody></table>
+<p>Scripts SQL idempotentes (<code>IF NOT EXISTS</code>) permitem evolução sem recriar o banco.</p>
+<hr>
+<h2 id="19-segurança--resumo-para-o-tcc">19. Segurança — resumo para o TCC</h2>
+<table>
+<thead>
+<tr>
+<th>Tópico</th>
+<th>Medida no UniCheck</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Confidencialidade</td>
+<td>AES-GCM para nome/e-mail; bcrypt para senha</td>
+</tr>
+<tr>
+<td>Integridade</td>
+<td>FK no SQL; validação de gabarito no OMR</td>
+</tr>
+<tr>
+<td>Disponibilidade</td>
+<td>Hospedagem Somee; dependência de rede no app</td>
+</tr>
+<tr>
+<td>Rastreabilidade</td>
+<td><code>Audit_Log</code> para ações admin (incl. inativação/reativação)</td>
+</tr>
+<tr>
+<td>Autenticação</td>
+<td>RA + senha + tipo de perfil</td>
+</tr>
+<tr>
+<td>LGPD</td>
+<td>Minimização (RA em claro por necessidade de login); cifra de PII sensível</td>
+</tr>
+</tbody></table>
+<p><strong>Limitações conhecidas (citar no TCC):</strong></p>
+<ul>
+<li>API sem JWT em todas as rotas (confiança no ID na URL + rede local);</li>
+<li>Chave AES em arquivo <code>.env</code> (proteger servidor);</li>
+<li>OMR sensível a iluminação e enquadramento da foto.</li>
+</ul>
+<hr>
+<h2 id="20-glossário">20. Glossário</h2>
+<table>
+<thead>
+<tr>
+<th>Termo</th>
+<th>Significado</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>OMR</strong></td>
+<td>Optical Mark Recognition — leitura de marcações em bolhas</td>
+</tr>
+<tr>
+<td><strong>PII</strong></td>
+<td>Personally Identifiable Information (dados pessoais)</td>
+</tr>
+<tr>
+<td><strong>RA</strong></td>
+<td>Registro acadêmico usado como login</td>
+</tr>
+<tr>
+<td><strong>Gabarito</strong></td>
+<td>Alternativa correta (A–E) de cada questão</td>
+</tr>
+<tr>
+<td><strong>Capa</strong></td>
+<td>Folha de respostas com bolhas OMR</td>
+</tr>
+<tr>
+<td><strong>Soft delete</strong></td>
+<td>Inativação (<code>ativo = 0</code>) em vez de exclusão imediata de usuários</td>
+</tr>
+<tr>
+<td><strong>PII em repouso</strong></td>
+<td>Dados cifrados no banco SQL</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="21-referência-rápida-de-arquivos">21. Referência rápida de arquivos</h2>
+<table>
+<thead>
+<tr>
+<th>Arquivo</th>
+<th>Linhas de responsabilidade (aprox.)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>api-unichek/src/index.js</code></td>
+<td>Rotas globais, login, turmas admin, professor, aluno</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/routes/adminRoutes.js</code></td>
+<td><code>/admin/usuarios</code>, inativar/reativar, matérias, grade</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/services/adminService.js</code></td>
+<td>Transações de usuário, inativação, reativação</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/services/adminAnalyticsService.js</code></td>
+<td>Agregações para gráficos admin</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/services/adminRelatorioService.js</code></td>
+<td>Dados do relatório PDF</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/lib/omrDemo.js</code></td>
+<td>Visão computacional da folha</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/lib/capaProvaHtml.js</code></td>
+<td>Template HTML/CSS da prova</td>
+</tr>
+<tr>
+<td><code>api-unichek/src/services/dataProtection.js</code></td>
+<td>Ponte criptografia + senha</td>
+</tr>
+<tr>
+<td><code>app-unichek/App.js</code></td>
+<td>Router manual de telas + SafeArea</td>
+</tr>
+<tr>
+<td><code>app-unichek/src/components/AdminGraficos.js</code></td>
+<td>Gráficos pizza/torre/linha</td>
+</tr>
+<tr>
+<td><code>app-unichek/src/screens/Administrador/GraficosAdmin.js</code></td>
+<td>Tela de indicadores</td>
+</tr>
+<tr>
+<td><code>app-unichek/src/screens/Administrador/GerenciarUsuarios.js</code></td>
+<td>CRUD + inativos</td>
+</tr>
+<tr>
+<td><code>app-unichek/src/screens/Professor/CorrigirProvaProfessor.js</code></td>
+<td>UX de correção OMR</td>
+</tr>
+<tr>
+<td><code>app-unichek/src/utils/nomeArquivoPdf.js</code></td>
+<td>Nomes padronizados de PDF</td>
+</tr>
+<tr>
+<td><code>app-unichek/src/utils/relatorioAdminHtml.js</code></td>
+<td>HTML do relatório admin</td>
+</tr>
+<tr>
+<td><code>documentação/gerar-como-funciona-pdf.js</code></td>
+<td>Gera <code>COMO-FUNCIONA.html</code> para estudo</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="apêndice-a--exemplo-de-requisição-de-login">Apêndice A — Exemplo de requisição de login</h2>
+<p><strong>Request:</strong></p>
+<pre><code class="language-http">POST /login HTTP/1.1
+Content-Type: application/json
+
+{
+  &quot;ra&quot;: &quot;900000001&quot;,
+  &quot;senha&quot;: &quot;1234&quot;,
+  &quot;tipo&quot;: &quot;aluno&quot;
+}
+</code></pre>
+<p><strong>Response (sucesso):</strong></p>
+<pre><code class="language-json">{
+  &quot;success&quot;: true,
+  &quot;user&quot;: {
+    &quot;id&quot;: 37,
+    &quot;nome&quot;: &quot;Allan&quot;,
+    &quot;ra&quot;: &quot;900000001&quot;,
+    &quot;email&quot;: &quot;aluno@fatec.sp.gov.br&quot;,
+    &quot;tipo&quot;: &quot;aluno&quot;,
+    &quot;id_turma&quot;: 5,
+    &quot;precisa_alterar_senha&quot;: true
+  }
+}
+</code></pre>
+<hr>
+<h2 id="apêndice-b--checklist-para-demonstração-no-tcc">Apêndice B — Checklist para demonstração no TCC</h2>
+<ol>
+<li><input disabled="" type="checkbox"> API rodando com <code>.env</code> (chave + SMTP);</li>
+<li><input disabled="" type="checkbox"> App apontando para IP correto em <code>api.js</code>;</li>
+<li><input disabled="" type="checkbox"> Admin cadastra turma e aluno;</li>
+<li><input disabled="" type="checkbox"> Professor cria prova e gera PDF;</li>
+<li><input disabled="" type="checkbox"> Foto da folha → correção OMR → nota no app aluno;</li>
+<li><input disabled="" type="checkbox"> Logs de auditoria visíveis no admin;</li>
+<li><input disabled="" type="checkbox"> Nome legível no PDF (não <code>enc:v1:...</code>);</li>
+<li><input disabled="" type="checkbox"> Gráficos admin carregam KPIs (incl. inativos);</li>
+<li><input disabled="" type="checkbox"> Inativar usuário → login bloqueado → reativar ou cadastrar mesmo RA;</li>
+<li><input disabled="" type="checkbox"> Relatório PDF exportado da tela de gráficos.</li>
+</ol>
+<hr>
+<h2 id="apêndice-c--gerar-htmlpdf-deste-documento">Apêndice C — Gerar HTML/PDF deste documento</h2>
+<pre><code class="language-bash">node documentação/gerar-como-funciona-pdf.js
+</code></pre>
+<p>Abre <code>COMO-FUNCIONA.html</code> no navegador para estudo ou <strong>Ctrl+P → Salvar como PDF</strong>.</p>
+<hr>
+<p><em>Documento gerado para apoio ao desenvolvimento e à defesa do TCC do projeto UniCheck.</em></p>
+
+  <hr />
+  <p style="font-size:9pt;color:#666;">UniCheck — documentação técnica · gerado em 02/06/2026, 17:53:34</p>
+</body>
+</html>

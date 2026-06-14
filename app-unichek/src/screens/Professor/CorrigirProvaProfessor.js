@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEdgeToEdgeScreen } from '../../hooks/useEdgeToEdgeScreen';
 import {
   View,
   Text,
@@ -19,6 +20,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { getApiUrl } from '../../config/api';
 import { lerJsonResposta } from '../../utils/fetchJson';
 import { GabaritoOficialVersusLeitura, leiturasFromOmrQuestoes } from '../../components/OmrGabaritoPreview';
+import AppButton from '../../components/AppButton';
+
+const PROFESSOR_COLOR = '#1A237E';
 
 const LETRAS_ALT_MANUAL = ['A', 'B', 'C', 'D', 'E'];
 
@@ -319,6 +323,7 @@ function numId(v) {
 }
 
 export default function CorrigirProvaProfessor({ user, onBack }) {
+  const { headerPadTop } = useEdgeToEdgeScreen(8);
   const blueTheme = {
     primary: '#1A237E',
     secondary: '#3949AB',
@@ -951,7 +956,7 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={blueTheme.primary} />
-      <View style={[styles.header, { backgroundColor: blueTheme.primary }]}>
+      <View style={[styles.header, { backgroundColor: blueTheme.primary , paddingTop: headerPadTop }]}>
         <TouchableOpacity onPress={onBack} style={styles.headerBtn} accessibilityLabel="Voltar">
           <MaterialCommunityIcons name="arrow-left" size={26} color="#FFF" />
         </TouchableOpacity>
@@ -1195,23 +1200,16 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
             <Text style={styles.hint}>Nenhuma imagem selecionada.</Text>
           )}
 
-          <TouchableOpacity
-            style={[
-              styles.btnAnalisar,
-              (!provaSel || !fotoUri || enviandoAnalise || turmaBusy) && styles.btnDisabled,
-            ]}
+          <AppButton
+            title="Analisar gabarito"
+            variant="outline"
+            icon="text-search"
+            color={PROFESSOR_COLOR}
             onPress={analisarImagemOmr}
+            loading={enviandoAnalise}
             disabled={!provaSel || !fotoUri || enviandoAnalise || turmaBusy}
-          >
-            {enviandoAnalise ? (
-              <ActivityIndicator color="#1A237E" />
-            ) : (
-              <>
-                <MaterialCommunityIcons name="text-search" size={22} color="#1A237E" style={{ marginRight: 8 }} />
-                <Text style={styles.btnAnalisarTxt}>Analisar gabarito</Text>
-              </>
-            )}
-          </TouchableOpacity>
+            style={{ marginTop: 8, backgroundColor: '#E8EAF6' }}
+          />
           <Text style={[styles.hint, { marginTop: -4, marginBottom: 14 }]}>
             Confira na caixa Gabarito (oficial × leitura). Para ajustar nota ou marcações, use a aba{' '}
             <Text style={{ fontWeight: 'bold', fontStyle: 'normal' }}>Corrigir manualmente</Text> após analisar.
@@ -1443,20 +1441,18 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
             </View>
           )}
 
-          <TouchableOpacity
-            style={[
-              styles.btnPrincipal,
-              (!turmaSel ||
-                !provaSel ||
-                !alunoSel ||
-                !fotoUri ||
-                !podePublicarCorrecao ||
-                enviandoRegistro ||
-                turmaBusy ||
-                statusCorrecaoLoad) &&
-                styles.btnDisabled,
-            ]}
+          <AppButton
+            title={
+              bloqueadoSubstituicao
+                ? 'Substituição não permitida (prazo encerrado)'
+                : ultimoResultado?.gravado || statusCorrecao?.existe
+                  ? 'Atualizar correção do aluno'
+                  : 'Salvar correção para o aluno'
+            }
+            icon={ultimoResultado?.gravado ? 'content-save-edit-outline' : 'cloud-upload-outline'}
+            color={PROFESSOR_COLOR}
             onPress={enviarRegistrarCorrecaoAluno}
+            loading={enviandoRegistro}
             disabled={
               !turmaSel ||
               !provaSel ||
@@ -1467,27 +1463,8 @@ export default function CorrigirProvaProfessor({ user, onBack }) {
               turmaBusy ||
               statusCorrecaoLoad
             }
-          >
-            {enviandoRegistro ? (
-              <ActivityIndicator color="#FFF" />
-            ) : (
-              <>
-                <MaterialCommunityIcons
-                  name={ultimoResultado?.gravado ? 'content-save-edit-outline' : 'cloud-upload-outline'}
-                  size={22}
-                  color="#FFF"
-                  style={{ marginRight: 8 }}
-                />
-                <Text style={styles.btnPrincipalTxt}>
-                  {bloqueadoSubstituicao
-                    ? 'Substituição não permitida (prazo encerrado)'
-                    : ultimoResultado?.gravado || statusCorrecao?.existe
-                      ? 'Atualizar correção do aluno'
-                      : 'Salvar correção para o aluno'}
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
+            style={{ marginTop: 16 }}
+          />
         </ScrollView>
       )}
 
